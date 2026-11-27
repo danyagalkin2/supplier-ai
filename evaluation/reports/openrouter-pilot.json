@@ -1,0 +1,369 @@
+{
+  "model": "google/gemini-2.5-flash-lite",
+  "planned_documents": 3,
+  "corpus_documents": 73,
+  "before": {
+    "spent_usd": "0.0010417",
+    "reserved_usd": "0",
+    "remaining_usd": "1.5989583",
+    "cap_usd": "1.60",
+    "demo_reserve_usd": "0.40",
+    "requests": 3,
+    "prompt_tokens": 1117,
+    "completion_tokens": 2325
+  },
+  "results": [
+    {
+      "document": "19961",
+      "json_valid": true,
+      "items": 4,
+      "reference_items": 4,
+      "usage": {
+        "cost": "0.0004694",
+        "prompt_tokens": 406,
+        "completion_tokens": 1072
+      },
+      "extracted_items": [
+        {
+          "category": "Микроволновая печь",
+          "brand": "LG",
+          "model": "MS-2042DB",
+          "price": "5240.00",
+          "currency": "₽",
+          "price_evidence": "5 240.00 ₽",
+          "name": "Микроволновая печь LG MS-2042DB",
+          "attributes": [
+            {
+              "name": "мощность",
+              "value": "700",
+              "unit": "Вт"
+            },
+            {
+              "name": "объём",
+              "value": "20",
+              "unit": "л"
+            },
+            {
+              "name": "управление",
+              "value": "механическое",
+              "unit": null
+            },
+            {
+              "name": "внутреннее покрытие",
+              "value": "EasyClean",
+              "unit": null
+            },
+            {
+              "name": "уровней мощности",
+              "value": "6",
+              "unit": null
+            }
+          ]
+        },
+        {
+          "category": "Микроволновая печь",
+          "brand": "Daewoo",
+          "model": "KOR-5A0W",
+          "price": "4120.00",
+          "currency": "₽",
+          "price_evidence": "4 120.00 ₽",
+          "name": "Микроволновая печь Daewoo KOR-5A0W",
+          "attributes": [
+            {
+              "name": "мощность",
+              "value": "700",
+              "unit": "Вт"
+            },
+            {
+              "name": "объём",
+              "value": "15",
+              "unit": "л"
+            },
+            {
+              "name": "управление",
+              "value": "механическое",
+              "unit": null
+            },
+            {
+              "name": "особенности",
+              "value": "компактная, эко-режим",
+              "unit": null
+            }
+          ]
+        },
+        {
+          "category": "Микроволновая печь",
+          "brand": "Samsung",
+          "model": "ME81KRW-1",
+          "price": "6890.00",
+          "currency": "₽",
+          "price_evidence": "6 890.00 ₽",
+          "name": "Микроволновая печь Samsung ME81KRW-1",
+          "attributes": [
+            {
+              "name": "мощность",
+              "value": "800",
+              "unit": "Вт"
+            },
+            {
+              "name": "объём",
+              "value": "23",
+              "unit": "л"
+            },
+            {
+              "name": "управление",
+              "value": "механическое",
+              "unit": null
+            },
+            {
+              "name": "внутреннее покрытие",
+              "value": "биокерамическое",
+              "unit": null
+            },
+            {
+              "name": "диаметр поддона",
+              "value": "288",
+              "unit": "мм"
+            }
+          ]
+        },
+        {
+          "category": "Микроволновая печь",
+          "brand": "Bosch",
+          "model": "FFL020MS0",
+          "price": "8970.00",
+          "currency": "₽",
+          "price_evidence": "8 970.00 ₽",
+          "name": "Микроволновая печь Bosch FFL020MS0",
+          "attributes": [
+            {
+              "name": "мощность",
+              "value": "800",
+              "unit": "Вт"
+            },
+            {
+              "name": "объём",
+              "value": "20",
+              "unit": "л"
+            },
+            {
+              "name": "управление",
+              "value": "электронное",
+              "unit": null
+            },
+            {
+              "name": "дисплей",
+              "value": "светодиодный",
+              "unit": null
+            },
+            {
+              "name": "таймер",
+              "value": "99",
+              "unit": "мин"
+            }
+          ]
+        }
+      ],
+      "correct_model_and_price": 4
+    },
+    {
+      "document": "19287",
+      "json_valid": true,
+      "items": 2,
+      "reference_items": 2,
+      "usage": {
+        "cost": "0.0002665",
+        "prompt_tokens": 305,
+        "completion_tokens": 590
+      },
+      "extracted_items": [
+        {
+          "category": "Чайник электрический",
+          "brand": "Tefal",
+          "model": "KO 3711",
+          "price": "2890.00",
+          "currency": "руб.",
+          "price_evidence": "2 890.00 руб./ед.",
+          "name": "Чайник электрический Tefal KO 3711",
+          "attributes": [
+            {
+              "name": "мощность",
+              "value": "2400",
+              "unit": "Вт"
+            },
+            {
+              "name": "объём",
+              "value": "1.7",
+              "unit": "л"
+            },
+            {
+              "name": "корпус",
+              "value": "пластик/нерж. сталь",
+              "unit": null
+            },
+            {
+              "name": "система защиты от накипи",
+              "value": "true",
+              "unit": null
+            },
+            {
+              "name": "индикатор включения",
+              "value": "true",
+              "unit": null
+            }
+          ]
+        },
+        {
+          "category": "Чайник электрический",
+          "brand": "Philips",
+          "model": "HD9350",
+          "price": "3420.00",
+          "currency": "руб.",
+          "price_evidence": "3 420.00 руб./ед.",
+          "name": "Чайник электрический Philips HD9350",
+          "attributes": [
+            {
+              "name": "мощность",
+              "value": "2200",
+              "unit": "Вт"
+            },
+            {
+              "name": "объём",
+              "value": "1.5",
+              "unit": "л"
+            },
+            {
+              "name": "корпус",
+              "value": "нерж. сталь",
+              "unit": null
+            },
+            {
+              "name": "двойные стенки",
+              "value": "true",
+              "unit": null
+            },
+            {
+              "name": "индикатор уровня воды",
+              "value": "true",
+              "unit": null
+            },
+            {
+              "name": "фильтр от накипи",
+              "value": "true",
+              "unit": null
+            }
+          ]
+        }
+      ],
+      "correct_model_and_price": 2
+    },
+    {
+      "document": "80010",
+      "json_valid": true,
+      "items": 3,
+      "reference_items": 3,
+      "usage": {
+        "cost": "0.0003058",
+        "prompt_tokens": 406,
+        "completion_tokens": 663
+      },
+      "extracted_items": [
+        {
+          "category": "Мультиварка",
+          "brand": "Cuckoo",
+          "model": "CMC-HE1055F",
+          "price": "14500.00",
+          "currency": "руб.",
+          "price_evidence": "14 500.00 руб.",
+          "name": "Мультиварка Cuckoo CMC-HE1055F",
+          "attributes": [
+            {
+              "name": "мощность",
+              "value": "1080",
+              "unit": "Вт"
+            },
+            {
+              "name": "объём чаши",
+              "value": "5",
+              "unit": "л"
+            },
+            {
+              "name": "нагрев",
+              "value": "индукционный",
+              "unit": null
+            },
+            {
+              "name": "программ",
+              "value": "12",
+              "unit": null
+            }
+          ]
+        },
+        {
+          "category": "Мультиварка",
+          "brand": "Polaris",
+          "model": "PMC 0517AD",
+          "price": "5280.00",
+          "currency": "руб.",
+          "price_evidence": "5 280.00 руб.",
+          "name": "Мультиварка Polaris PMC 0517AD",
+          "attributes": [
+            {
+              "name": "мощность",
+              "value": "860",
+              "unit": "Вт"
+            },
+            {
+              "name": "объём чаши",
+              "value": "5",
+              "unit": "л"
+            },
+            {
+              "name": "программ",
+              "value": "17",
+              "unit": null
+            }
+          ]
+        },
+        {
+          "category": "Мультиварка",
+          "brand": "Tefal",
+          "model": "RK812140",
+          "price": "9870.00",
+          "currency": "руб.",
+          "price_evidence": "9 870.00 руб.",
+          "name": "Мультиварка Tefal RK812140",
+          "attributes": [
+            {
+              "name": "мощность",
+              "value": "750",
+              "unit": "Вт"
+            },
+            {
+              "name": "объём чаши",
+              "value": "5",
+              "unit": "л"
+            },
+            {
+              "name": "программ",
+              "value": "45",
+              "unit": null
+            }
+          ]
+        }
+      ],
+      "correct_model_and_price": 3
+    }
+  ],
+  "after": {
+    "spent_usd": "0.0010417",
+    "reserved_usd": "0",
+    "remaining_usd": "1.5989583",
+    "cap_usd": "1.60",
+    "demo_reserve_usd": "0.40",
+    "requests": 3,
+    "prompt_tokens": 1117,
+    "completion_tokens": 2325
+  },
+  "sample_extrapolated_archive_usd": "0.02534803333333333333333333333"
+}

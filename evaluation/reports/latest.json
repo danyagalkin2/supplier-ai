@@ -1,0 +1,1342 @@
+{
+  "generated_at": "2026-11-27T21:56:26.088157+00:00",
+  "note": "Все 16 КП в benchmark — синтетические учебные реконструкции строк эталона Excel. Модели и цены совпадают с эталоном, а характеристики для фильтров заданы для теста. Это проверка регрессии поиска, а не независимое сравнение с исходными документами поставщиков.",
+  "source": {
+    "file": "Сводная таблица (ТОП-5).xlsx",
+    "sha256": "7fc8caa82fdde03c3b516173bc84d19ce5aa2c3c58f1c1a88d217323e4c5cee4",
+    "sheets": [
+      "Анализ",
+      "Метрика",
+      "Метрики (5 показателей)"
+    ]
+  },
+  "corpus": {
+    "file": "Смартфоны-для-загрузки.zip",
+    "sha256": "9fc66f23944a43ab6edb52aea64e167934b506b1b197ba3be41f1f82cf7e6617",
+    "documents": 16,
+    "verified_file_hashes": true,
+    "ocr": 0,
+    "with_text": 16,
+    "offers": 24,
+    "categories": [
+      "Смартфоны"
+    ]
+  },
+  "preparation": {
+    "seconds": 0.098
+  },
+  "comparison": [
+    {
+      "name": "Giga Cowork",
+      "points": 21,
+      "maximum": 25,
+      "ratio": 0.84,
+      "seconds": 186.4,
+      "source": "Метрика!B5:B11, B15:B20",
+      "summary_text": "84% (21/25)",
+      "summary_source": "Метрики (5 показателей)!C6",
+      "exact_points": 19,
+      "set_points": 22,
+      "metric": "Ручные баллы Excel",
+      "points_cached": 21,
+      "observations": [
+        {
+          "case": "Q1",
+          "answers_raw": "1. КП_0003 Apple iPhone 15: 74 990.00 руб.\n2. КП_0006 Apple iPhone 15: 74 990.00 руб.\n3. КП_0013 Apple iPhone 15: 74 990.00 руб.\n4. КП_0002 Apple iPhone 16: 96 990.00 руб.\n5. КП_0019 Apple iPhone 16 Pro: 119 985.00 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0003",
+                "name": "Apple iPhone 15",
+                "price_rub": "74990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0006",
+                "name": "Apple iPhone 15",
+                "price_rub": "74990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0013",
+                "name": "Apple iPhone 15",
+                "price_rub": "74990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0002",
+                "name": "Apple iPhone 16",
+                "price_rub": "96990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0019",
+                "name": "Apple iPhone 16 Pro",
+                "price_rub": "119985.00"
+              }
+            ]
+          ],
+          "notes": "5 из 5",
+          "points": 5,
+          "seconds": 272,
+          "timing_notes": "1. GIGA COWORK: 272\n2. Модель Школы 21: 25\n3. Claude Cowork: 50",
+          "repeat_identical": true,
+          "source": "Анализ!B3; Метрика!B5"
+        },
+        {
+          "case": "Q2",
+          "answers_raw": "1. КП_0007 Realme GT 6: 45 990.00 руб.\n2. КП_0012 Realme GT 6: 45 990.00 руб.\n3. КП_0002 Motorola Edge 60 Pro: 52 990.00 руб.\n4. КП_0002 Huawei Pura 80: 71 900.00 руб.\n5. КП_0019 OnePlus 13: 78 480.00 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0007",
+                "name": "Realme GT 6",
+                "price_rub": "45990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0012",
+                "name": "Realme GT 6",
+                "price_rub": "45990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0002",
+                "name": "Motorola Edge 60 Pro",
+                "price_rub": "52990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0002",
+                "name": "Huawei Pura 80",
+                "price_rub": "71900.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0019",
+                "name": "OnePlus 13",
+                "price_rub": "78480.00"
+              }
+            ]
+          ],
+          "notes": "4 из 5\nНе перевёл доллары в рубли, из-за чего последний вариант был найден неправильно \n(курс в файле был указан)",
+          "points": 4,
+          "seconds": 420,
+          "timing_notes": "1. GIGA COWORK: более 420\n2. Модель Школы 21: 30\n3. Claude Cowork: 15",
+          "repeat_identical": true,
+          "source": "Анализ!B4; Метрика!B6"
+        },
+        {
+          "case": "Q3",
+          "answers_raw": "1. КП_0002 Motorola Edge 60 Pro: 52 990.00 руб.\n2. КП_0019 OnePlus 13: 78 480.00 руб.\n3. КП_0002 OnePlus 13: 78 490.00 руб.\n4. КП_0004 OnePlus 13: 78 490.00 руб.\n5. КП_0012 OnePlus 13: 78 490.00 руб",
+          "answers": [
+            [
+              {
+                "document": "КП_0002",
+                "name": "Motorola Edge 60 Pro",
+                "price_rub": "52990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0019",
+                "name": "OnePlus 13",
+                "price_rub": "78480.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0002",
+                "name": "OnePlus 13",
+                "price_rub": "78490.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0004",
+                "name": "OnePlus 13",
+                "price_rub": "78490.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0012",
+                "name": "OnePlus 13",
+                "price_rub": "78490.00"
+              }
+            ]
+          ],
+          "notes": "3 из 5\nНе перевёл доллары в рубли, из-за чего второй вариант был найден неправильно \n(курс в файле был указан)",
+          "points": 3,
+          "seconds": 60,
+          "timing_notes": "1. GIGA COWORK: 60\n2. Модель Школы 21: 25\n3. Claude Cowork: 15",
+          "repeat_identical": true,
+          "source": "Анализ!B5; Метрика!B7"
+        },
+        {
+          "case": "Q4",
+          "answers_raw": "1. КП_0022 Xiaomi Redmi 13C: 9 990.00 руб.\n2. КП_0018 Xiaomi Redmi 13C: 10 490.00 руб.\n3. КП_0003 Xiaomi Redmi 13C: 10 990.00 руб.\n4. КП_0010 Xiaomi Redmi 13C: 10 990.00 руб.\n5. КП_0022 Tecno Spark 20: 11 490.00 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0022",
+                "name": "Xiaomi Redmi 13C",
+                "price_rub": "9990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0018",
+                "name": "Xiaomi Redmi 13C",
+                "price_rub": "10490.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0003",
+                "name": "Xiaomi Redmi 13C",
+                "price_rub": "10990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0010",
+                "name": "Xiaomi Redmi 13C",
+                "price_rub": "10990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0022",
+                "name": "Tecno Spark 20",
+                "price_rub": "11490.00"
+              }
+            ]
+          ],
+          "notes": "5 из 5",
+          "points": 5,
+          "seconds": 120,
+          "timing_notes": "1. GIGA COWORK: 120\n2. Модель Школы 21: 20\n3. Claude Cowork: 10",
+          "repeat_identical": true,
+          "source": "Анализ!B6; Метрика!B8"
+        },
+        {
+          "case": "Q5",
+          "answers_raw": "1. КП_0011 Apple iPhone 16 Pro Max: 149 990.00 руб.\n2. КП_0017 Apple iPhone 16 Pro Max: 149 990.00 руб.\n3. КП_0022 Apple iPhone 16 Pro Max: 147 990.00 руб.\n4. КП_0014 Apple iPhone 16 Pro: 119 990.00 руб.\n5. КП_0005 Apple iPhone 16 Pro: 119 990.00 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0011",
+                "name": "Apple iPhone 16 Pro Max",
+                "price_rub": "149990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0017",
+                "name": "Apple iPhone 16 Pro Max",
+                "price_rub": "149990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0022",
+                "name": "Apple iPhone 16 Pro Max",
+                "price_rub": "147990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0014",
+                "name": "Apple iPhone 16 Pro",
+                "price_rub": "119990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0005",
+                "name": "Apple iPhone 16 Pro",
+                "price_rub": "119990.00"
+              }
+            ]
+          ],
+          "notes": "4 из 5\nНеправильно нашёл 4ый вариант (не учёл модель с ценником в долларах)\nСработал корректно со второго раза",
+          "points": 4,
+          "seconds": 60,
+          "timing_notes": "1. GIGA COWORK: 50-70\n2. Модель Школы 21: 15\n3. Claude Cowork: 10",
+          "repeat_identical": true,
+          "source": "Анализ!B7; Метрика!B9"
+        }
+      ]
+    },
+    {
+      "name": "Школа 21",
+      "points": 12,
+      "maximum": 25,
+      "ratio": 0.48,
+      "seconds": 23,
+      "source": "Метрика!C5:C11, C15:C20",
+      "summary_text": "56% (14/25)",
+      "summary_source": "Метрики (5 показателей)!D6",
+      "exact_points": 5,
+      "set_points": 14,
+      "metric": "Ручные баллы Excel",
+      "points_cached": 12,
+      "observations": [
+        {
+          "case": "Q1",
+          "answers_raw": "1. КП_0013 iPhone 15: 74 990 руб.\n2. КП_0003 iPhone 15: 74 990 руб.\n3. КП_0006 iPhone 15: 74 990 руб.\n4. КП_0002 iPhone 16: 96 990 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0013",
+                "name": "iPhone 15",
+                "price_rub": "74990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0003",
+                "name": "iPhone 15",
+                "price_rub": "74990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0006",
+                "name": "iPhone 15",
+                "price_rub": "74990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0002",
+                "name": "iPhone 16",
+                "price_rub": "96990.00"
+              }
+            ]
+          ],
+          "notes": "4 из 5",
+          "points": 4,
+          "seconds": 25,
+          "timing_notes": "1. GIGA COWORK: 272\n2. Модель Школы 21: 25\n3. Claude Cowork: 50",
+          "repeat_identical": true,
+          "source": "Анализ!D3; Метрика!C5"
+        },
+        {
+          "case": "Q2",
+          "answers_raw": "1. КП_0007 Realme GT 6: 45 990 руб.\n2. КП_0012 Realme GT 6: 45 990 руб.\n3. КП_00 Huawei Mate 70 Pro: 109 990 руб.\n4. КП_00 Huawei Mate 70 Pro: 109 990 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0007",
+                "name": "Realme GT 6",
+                "price_rub": "45990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0012",
+                "name": "Realme GT 6",
+                "price_rub": "45990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_00",
+                "name": "Huawei Mate 70 Pro",
+                "price_rub": "109990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_00",
+                "name": "Huawei Mate 70 Pro",
+                "price_rub": "109990.00"
+              }
+            ]
+          ],
+          "notes": "2 из 5\nНету пятого варианта\nВарианты 3 и 4 неправильные",
+          "points": 2,
+          "seconds": 30,
+          "timing_notes": "1. GIGA COWORK: более 420\n2. Модель Школы 21: 30\n3. Claude Cowork: 15",
+          "repeat_identical": true,
+          "source": "Анализ!D4; Метрика!C6"
+        },
+        {
+          "case": "Q3",
+          "answers_raw": "1. КП_0019 OnePlus 13: 78 480 руб.\n2. КП_0012 OnePlus 13: 78 490 руб.\n3. КП_0014 vivo X100 Pro: 89 990 руб.\n4. КП_0008 vivo X100 Pro: 89 990 руб",
+          "answers": [
+            [
+              {
+                "document": "КП_0019",
+                "name": "OnePlus 13",
+                "price_rub": "78480.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0012",
+                "name": "OnePlus 13",
+                "price_rub": "78490.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0014",
+                "name": "vivo X100 Pro",
+                "price_rub": "89990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0008",
+                "name": "vivo X100 Pro",
+                "price_rub": "89990.00"
+              }
+            ]
+          ],
+          "notes": "0 из 5",
+          "points": 0,
+          "seconds": 25,
+          "timing_notes": "1. GIGA COWORK: 60\n2. Модель Школы 21: 25\n3. Claude Cowork: 15",
+          "repeat_identical": true,
+          "source": "Анализ!D5; Метрика!C7"
+        },
+        {
+          "case": "Q4",
+          "answers_raw": "1. КП_0022 Xiaomi Redmi 13C: 9 990.00 руб.\n2. КП_0010 Xiaomi Redmi 13C: 10 990.00 руб.\n3. КП_0018 Realme C61: 12 200 руб.\n4. КП_0003 Xiaomi Redmi 13C: 10 990.00 руб.\n5. КП_0022 Realme C61: 11 990 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0022",
+                "name": "Xiaomi Redmi 13C",
+                "price_rub": "9990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0010",
+                "name": "Xiaomi Redmi 13C",
+                "price_rub": "10990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0018",
+                "name": "Realme C61",
+                "price_rub": "12200.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0003",
+                "name": "Xiaomi Redmi 13C",
+                "price_rub": "10990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0022",
+                "name": "Realme C61",
+                "price_rub": "11990.00"
+              }
+            ]
+          ],
+          "notes": "3 из 5",
+          "points": 3,
+          "seconds": 20,
+          "timing_notes": "1. GIGA COWORK: 120\n2. Модель Школы 21: 20\n3. Claude Cowork: 10",
+          "repeat_identical": true,
+          "source": "Анализ!D6; Метрика!C8"
+        },
+        {
+          "case": "Q5",
+          "answers_raw": "1. КП_0017 iPhone 16 Pro Max: 149990 руб.\n2. КП_0011 iPhone 16 Pro Max: 149990 руб.\n3. КП_0014 vivo X100 Pro: 89 990 руб.\n4. КП_0001 Nothing Phone (3): 57 990 руб.\n5. КП_0014 iPhone 16 Pro: 119990 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0017",
+                "name": "iPhone 16 Pro Max",
+                "price_rub": "149990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0011",
+                "name": "iPhone 16 Pro Max",
+                "price_rub": "149990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0014",
+                "name": "vivo X100 Pro",
+                "price_rub": "89990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0001",
+                "name": "Nothing Phone (3)",
+                "price_rub": "57990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0014",
+                "name": "iPhone 16 Pro",
+                "price_rub": "119990.00"
+              }
+            ]
+          ],
+          "notes": "3 из 5",
+          "points": 3,
+          "seconds": 15,
+          "timing_notes": "1. GIGA COWORK: 50-70\n2. Модель Школы 21: 15\n3. Claude Cowork: 10",
+          "repeat_identical": true,
+          "source": "Анализ!D7; Метрика!C9"
+        }
+      ]
+    },
+    {
+      "name": "Claude Cowork",
+      "points": 14,
+      "maximum": 25,
+      "ratio": 0.56,
+      "seconds": 20,
+      "source": "Метрика!D5:D11, D15:D20",
+      "summary_text": "56% (14/25)",
+      "summary_source": "Метрики (5 показателей)!E6",
+      "exact_points": 12,
+      "set_points": 18,
+      "metric": "Ручные баллы Excel",
+      "points_cached": 14,
+      "observations": [
+        {
+          "case": "Q1",
+          "answers_raw": "1. КП_0003 Apple iPhone 15: 74 990.00 руб.\n2. КП_0006 Apple iPhone 15: 74 990.00 руб.\n3. КП_0013 Apple iPhone 15: 74 990.00 руб.\n4. КП_0002 Apple iPhone 16: 96 990.00 руб.\n5. КП_0019 Apple iPhone 16 Pro: 119 985.00 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0003",
+                "name": "Apple iPhone 15",
+                "price_rub": "74990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0006",
+                "name": "Apple iPhone 15",
+                "price_rub": "74990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0013",
+                "name": "Apple iPhone 15",
+                "price_rub": "74990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0002",
+                "name": "Apple iPhone 16",
+                "price_rub": "96990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0019",
+                "name": "Apple iPhone 16 Pro",
+                "price_rub": "119985.00"
+              }
+            ]
+          ],
+          "notes": "5 из 5",
+          "points": 5,
+          "seconds": 50,
+          "timing_notes": "1. GIGA COWORK: 272\n2. Модель Школы 21: 25\n3. Claude Cowork: 50",
+          "repeat_identical": true,
+          "source": "Анализ!F3; Метрика!D5"
+        },
+        {
+          "case": "Q2",
+          "answers_raw": "1. КП_0007 Realme GT 6: 45 990.00 руб.\n2. КП_0012 Realme GT 6: 45 990.00 руб.\n3. КП_0002 Motorola Edge 60 Pro: 52 990.00 руб.\n4. КП_0002 Huawei Pura 80: 71 900.00 руб.\n5. КП_0019 OnePlus 13: 78 480.00 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0007",
+                "name": "Realme GT 6",
+                "price_rub": "45990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0012",
+                "name": "Realme GT 6",
+                "price_rub": "45990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0002",
+                "name": "Motorola Edge 60 Pro",
+                "price_rub": "52990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0002",
+                "name": "Huawei Pura 80",
+                "price_rub": "71900.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0019",
+                "name": "OnePlus 13",
+                "price_rub": "78480.00"
+              }
+            ]
+          ],
+          "notes": "4 из 5\nНе перевёл доллары в рубли, из-за чего последний вариант был найден неправильно \n(курс в файле был указан)",
+          "points": 4,
+          "seconds": 15,
+          "timing_notes": "1. GIGA COWORK: более 420\n2. Модель Школы 21: 30\n3. Claude Cowork: 15",
+          "repeat_identical": true,
+          "source": "Анализ!F4; Метрика!D6"
+        },
+        {
+          "case": "Q3",
+          "answers_raw": "1. КП_0002 Motorola Edge 60 Pro: 52 990.00 руб.\n2. КП_0019 OnePlus 13: 78 480.00 руб.\n3. КП_0002 OnePlus 13: 78 490.00 руб.\n4. КП_0004 OnePlus 13: 78 490.00 руб.\n5. КП_0012 OnePlus 13: 78 490.00 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0002",
+                "name": "Motorola Edge 60 Pro",
+                "price_rub": "52990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0019",
+                "name": "OnePlus 13",
+                "price_rub": "78480.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0002",
+                "name": "OnePlus 13",
+                "price_rub": "78490.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0004",
+                "name": "OnePlus 13",
+                "price_rub": "78490.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0012",
+                "name": "OnePlus 13",
+                "price_rub": "78490.00"
+              }
+            ]
+          ],
+          "notes": "3 из 5\nНе перевёл доллары в рубли, из-за чего второй вариант был найден неправильно \n(курс в файле был указан)",
+          "points": 3,
+          "seconds": 15,
+          "timing_notes": "1. GIGA COWORK: 60\n2. Модель Школы 21: 25\n3. Claude Cowork: 15",
+          "repeat_identical": true,
+          "source": "Анализ!F5; Метрика!D7"
+        },
+        {
+          "case": "Q4",
+          "answers_raw": "1. КП_0003 Xiaomi Redmi 13C: 10 990.00 руб.\n2. КП_0010 Xiaomi Redmi 13C: 10 990.00 руб.\n3. КП_0018 Tecno Spark 20: 11 800.00 руб.\n4. КП_0006 Tecno Spark 20: 11 990.00 руб.\n5.КП_0010 Tecno Spark 20: 11 990.00 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0003",
+                "name": "Xiaomi Redmi 13C",
+                "price_rub": "10990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0010",
+                "name": "Xiaomi Redmi 13C",
+                "price_rub": "10990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0018",
+                "name": "Tecno Spark 20",
+                "price_rub": "11800.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0006",
+                "name": "Tecno Spark 20",
+                "price_rub": "11990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0010",
+                "name": "Tecno Spark 20",
+                "price_rub": "11990.00"
+              }
+            ]
+          ],
+          "notes": "0 из 5\nНе нашел два самых дешевых варианта\nНе нашел вариант №5 (эталон)",
+          "points": 0,
+          "seconds": 10,
+          "timing_notes": "1. GIGA COWORK: 120\n2. Модель Школы 21: 20\n3. Claude Cowork: 10",
+          "repeat_identical": true,
+          "source": "Анализ!F6; Метрика!D8"
+        },
+        {
+          "case": "Q5",
+          "answers_raw": "1. КП_0011 Apple iPhone 16 Pro Max: 149 990.00 руб.\n2. КП_0017 Apple iPhone 16 Pro Max: 149 990.00 руб.\n3. КП_0005 Apple iPhone 16 Pro: 119 990.00 руб.\n4. КП_0014 Apple iPhone 16 Pro: 119 990.00 руб.\n5. КП_0019 Apple iPhone 16 Pro: 119 985.00 руб.",
+          "answers": [
+            [
+              {
+                "document": "КП_0011",
+                "name": "Apple iPhone 16 Pro Max",
+                "price_rub": "149990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0017",
+                "name": "Apple iPhone 16 Pro Max",
+                "price_rub": "149990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0005",
+                "name": "Apple iPhone 16 Pro",
+                "price_rub": "119990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0014",
+                "name": "Apple iPhone 16 Pro",
+                "price_rub": "119990.00"
+              }
+            ],
+            [
+              {
+                "document": "КП_0019",
+                "name": "Apple iPhone 16 Pro",
+                "price_rub": "119985.00"
+              }
+            ]
+          ],
+          "notes": "2 из 5\nНе перевёл доллары в рубли, из-за чего третий вариант был найден неправильно \n(курс в файле был указан)\nНе нашёл вариант №4 (эталон)",
+          "points": 2,
+          "seconds": 10,
+          "timing_notes": "1. GIGA COWORK: 50-70\n2. Модель Школы 21: 15\n3. Claude Cowork: 10",
+          "repeat_identical": true,
+          "source": "Анализ!F7; Метрика!D9"
+        }
+      ]
+    },
+    {
+      "name": "Supplier AI",
+      "points": 25,
+      "exact_points": 25,
+      "maximum": 25,
+      "ratio": 1.0,
+      "set_points": 25,
+      "seconds": 0.00586705821333453,
+      "metric": "Exact Top-5 Position Match",
+      "source": "Локальный поиск на полном доступном архиве",
+      "summary_text": null,
+      "summary_source": null
+    }
+  ],
+  "queries": [
+    {
+      "id": "Q1",
+      "source": "Анализ!A3, H3",
+      "query": "Мне нужны телефоны Apple подешевле. Напиши мне топ-5 телефонов от представленных поставщиков.",
+      "seconds": 0.014702624990604818,
+      "returned": 5,
+      "warnings": [],
+      "historical": {
+        "Giga Cowork": 5,
+        "Школа 21": 4,
+        "Claude Cowork": 5
+      },
+      "points": 5,
+      "set_points": 5,
+      "positions": [
+        {
+          "rank": 1,
+          "expected": [
+            {
+              "document": "КП_0003",
+              "name": "iPhone 15",
+              "price_rub": "74990.00"
+            }
+          ],
+          "actual": {
+            "name": "iPhone 15",
+            "model": "iPhone 15",
+            "price_rub": "74990.00",
+            "filename": "КП_0003_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный импорт» № 0003"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 2,
+          "expected": [
+            {
+              "document": "КП_0006",
+              "name": "iPhone 15",
+              "price_rub": "74990.00"
+            }
+          ],
+          "actual": {
+            "name": "iPhone 15",
+            "model": "iPhone 15",
+            "price_rub": "74990.00",
+            "filename": "КП_0006_ДЕМО_смартфоны.pdf",
+            "supplier": "ИП «Учебная мобильная техника» № 0006"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 3,
+          "expected": [
+            {
+              "document": "КП_0013",
+              "name": "iPhone 15",
+              "price_rub": "74990.00"
+            }
+          ],
+          "actual": {
+            "name": "iPhone 15",
+            "model": "iPhone 15",
+            "price_rub": "74990.00",
+            "filename": "КП_0013_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный поставщик Центр» № 0013"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 4,
+          "expected": [
+            {
+              "document": "КП_0002",
+              "name": "iPhone 16",
+              "price_rub": "96990.00"
+            }
+          ],
+          "actual": {
+            "name": "iPhone 16",
+            "model": "iPhone 16",
+            "price_rub": "96990.00",
+            "filename": "КП_0002_ДЕМО_смартфоны.pdf",
+            "supplier": "ИП «Учебная мобильная техника» № 0002"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 5,
+          "expected": [
+            {
+              "document": "КП_0019",
+              "name": "iPhone 16 Pro",
+              "price_rub": "119985.00"
+            }
+          ],
+          "actual": {
+            "name": "iPhone 16 Pro",
+            "model": "iPhone 16 Pro",
+            "price_rub": "119985.00",
+            "filename": "КП_0019_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный импорт» № 0019"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        }
+      ]
+    },
+    {
+      "id": "Q2",
+      "source": "Анализ!A4, H4",
+      "query": "Мне нужны топ-5 телефонов с аккумулятором не ниже 5450 мА/ч и камерой выше 49 МП.",
+      "seconds": 0.004934625001624227,
+      "returned": 5,
+      "warnings": [],
+      "historical": {
+        "Giga Cowork": 4,
+        "Школа 21": 2,
+        "Claude Cowork": 4
+      },
+      "points": 5,
+      "set_points": 5,
+      "positions": [
+        {
+          "rank": 1,
+          "expected": [
+            {
+              "document": "КП_0007",
+              "name": "Realme GT 6",
+              "price_rub": "45990.00"
+            }
+          ],
+          "actual": {
+            "name": "Realme GT 6",
+            "model": "Realme GT 6",
+            "price_rub": "45990.00",
+            "filename": "КП_0007_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный импорт» № 0007"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 2,
+          "expected": [
+            {
+              "document": "КП_0012",
+              "name": "Realme GT 6",
+              "price_rub": "45990.00"
+            }
+          ],
+          "actual": {
+            "name": "Realme GT 6",
+            "model": "Realme GT 6",
+            "price_rub": "45990.00",
+            "filename": "КП_0012_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный поставщик Север» № 0012"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 3,
+          "expected": [
+            {
+              "document": "КП_0002",
+              "name": "Motorola Edge 60 Pro",
+              "price_rub": "52990.00"
+            }
+          ],
+          "actual": {
+            "name": "Motorola Edge 60 Pro",
+            "model": "Motorola Edge 60 Pro",
+            "price_rub": "52990.00",
+            "filename": "КП_0002_ДЕМО_смартфоны.pdf",
+            "supplier": "ИП «Учебная мобильная техника» № 0002"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 4,
+          "expected": [
+            {
+              "document": "КП_0002",
+              "name": "Huawei Pura 80",
+              "price_rub": "71900.00"
+            }
+          ],
+          "actual": {
+            "name": "Huawei Pura 80",
+            "model": "Huawei Pura 80",
+            "price_rub": "71900.00",
+            "filename": "КП_0002_ДЕМО_смартфоны.pdf",
+            "supplier": "ИП «Учебная мобильная техника» № 0002"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 5,
+          "expected": [
+            {
+              "document": "КП_0020",
+              "name": "OnePlus 13",
+              "price_rub": "78200.00"
+            }
+          ],
+          "actual": {
+            "name": "OnePlus 13",
+            "model": "OnePlus 13",
+            "price_rub": "78200.00",
+            "filename": "КП_0020_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный поставщик Север» № 0020"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        }
+      ]
+    },
+    {
+      "id": "Q3",
+      "source": "Анализ!A5, H5",
+      "query": "Мне нужны топ-5 телефонов с объёмом встроенной памяти не ниже 511 Gb и ценой не превышающей 100000 рублей.",
+      "seconds": 0.003351750026922673,
+      "returned": 5,
+      "warnings": [],
+      "historical": {
+        "Giga Cowork": 3,
+        "Школа 21": 0,
+        "Claude Cowork": 3
+      },
+      "points": 5,
+      "set_points": 5,
+      "positions": [
+        {
+          "rank": 1,
+          "expected": [
+            {
+              "document": "КП_0002",
+              "name": "Motorola Edge 60 Pro",
+              "price_rub": "52990.00"
+            }
+          ],
+          "actual": {
+            "name": "Motorola Edge 60 Pro",
+            "model": "Motorola Edge 60 Pro",
+            "price_rub": "52990.00",
+            "filename": "КП_0002_ДЕМО_смартфоны.pdf",
+            "supplier": "ИП «Учебная мобильная техника» № 0002"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 2,
+          "expected": [
+            {
+              "document": "КП_0020",
+              "name": "OnePlus 13",
+              "price_rub": "78200.00"
+            }
+          ],
+          "actual": {
+            "name": "OnePlus 13",
+            "model": "OnePlus 13",
+            "price_rub": "78200.00",
+            "filename": "КП_0020_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный поставщик Север» № 0020"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 3,
+          "expected": [
+            {
+              "document": "КП_0019",
+              "name": "OnePlus 13",
+              "price_rub": "78480.00"
+            }
+          ],
+          "actual": {
+            "name": "OnePlus 13",
+            "model": "OnePlus 13",
+            "price_rub": "78480.00",
+            "filename": "КП_0019_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный импорт» № 0019"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 4,
+          "expected": [
+            {
+              "document": "КП_0012",
+              "name": "OnePlus 13",
+              "price_rub": "78490.00"
+            }
+          ],
+          "actual": {
+            "name": "OnePlus 13",
+            "model": "OnePlus 13",
+            "price_rub": "78490.00",
+            "filename": "КП_0012_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный поставщик Север» № 0012"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 5,
+          "expected": [
+            {
+              "document": "КП_0004",
+              "name": "OnePlus 13",
+              "price_rub": "78490.00"
+            }
+          ],
+          "actual": {
+            "name": "OnePlus 13",
+            "model": "OnePlus 13",
+            "price_rub": "78490.00",
+            "filename": "КП_0004_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный поставщик Север» № 0004"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        }
+      ]
+    },
+    {
+      "id": "Q4",
+      "source": "Анализ!A6, H6",
+      "query": "Мне нужны топ-5 телефонов не дороже 15000 рублей и гарантией от 11 месяцев.",
+      "seconds": 0.0030970830121077597,
+      "returned": 5,
+      "warnings": [],
+      "historical": {
+        "Giga Cowork": 5,
+        "Школа 21": 3,
+        "Claude Cowork": 0
+      },
+      "points": 5,
+      "set_points": 5,
+      "positions": [
+        {
+          "rank": 1,
+          "expected": [
+            {
+              "document": "КП_0022",
+              "name": "Xiaomi Redmi 13C",
+              "price_rub": "9990.00"
+            }
+          ],
+          "actual": {
+            "name": "Xiaomi Redmi 13C",
+            "model": "Xiaomi Redmi 13C",
+            "price_rub": "9990.00",
+            "filename": "КП_0022_ДЕМО_смартфоны.pdf",
+            "supplier": "ИП «Учебная мобильная техника» № 0022"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 2,
+          "expected": [
+            {
+              "document": "КП_0018",
+              "name": "Xiaomi Redmi 13C",
+              "price_rub": "10490.00"
+            }
+          ],
+          "actual": {
+            "name": "Xiaomi Redmi 13C",
+            "model": "Xiaomi Redmi 13C",
+            "price_rub": "10490.00",
+            "filename": "КП_0018_ДЕМО_смартфоны.pdf",
+            "supplier": "ИП «Учебная мобильная техника» № 0018"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 3,
+          "expected": [
+            {
+              "document": "КП_0003",
+              "name": "Xiaomi Redmi 13C",
+              "price_rub": "10990.00"
+            }
+          ],
+          "actual": {
+            "name": "Xiaomi Redmi 13C",
+            "model": "Xiaomi Redmi 13C",
+            "price_rub": "10990.00",
+            "filename": "КП_0003_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный импорт» № 0003"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 4,
+          "expected": [
+            {
+              "document": "КП_0010",
+              "name": "Xiaomi Redmi 13C",
+              "price_rub": "10990.00"
+            }
+          ],
+          "actual": {
+            "name": "Xiaomi Redmi 13C",
+            "model": "Xiaomi Redmi 13C",
+            "price_rub": "10990.00",
+            "filename": "КП_0010_ДЕМО_смартфоны.pdf",
+            "supplier": "ИП «Учебная мобильная техника» № 0010"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 5,
+          "expected": [
+            {
+              "document": "КП_0022",
+              "name": "Tecno Spark 20",
+              "price_rub": "11490.00"
+            }
+          ],
+          "actual": {
+            "name": "Tecno Spark 20",
+            "model": "Tecno Spark 20",
+            "price_rub": "11490.00",
+            "filename": "КП_0022_ДЕМО_смартфоны.pdf",
+            "supplier": "ИП «Учебная мобильная техника» № 0022"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        }
+      ]
+    },
+    {
+      "id": "Q5",
+      "source": "Анализ!A7, H7",
+      "query": "Мне нужны топ-5 самых дорогих телефонов с OLED экраном.",
+      "seconds": 0.003249208035413176,
+      "returned": 5,
+      "warnings": [],
+      "historical": {
+        "Giga Cowork": 4,
+        "Школа 21": 3,
+        "Claude Cowork": 2
+      },
+      "points": 5,
+      "set_points": 5,
+      "positions": [
+        {
+          "rank": 1,
+          "expected": [
+            {
+              "document": "КП_0011",
+              "name": "iPhone 16 Pro Max",
+              "price_rub": "149990.00"
+            }
+          ],
+          "actual": {
+            "name": "iPhone 16 Pro Max",
+            "model": "iPhone 16 Pro Max",
+            "price_rub": "149990.00",
+            "filename": "КП_0011_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный импорт» № 0011"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 2,
+          "expected": [
+            {
+              "document": "КП_0017",
+              "name": "iPhone 16 Pro Max",
+              "price_rub": "149990.00"
+            }
+          ],
+          "actual": {
+            "name": "iPhone 16 Pro Max",
+            "model": "iPhone 16 Pro Max",
+            "price_rub": "149990.00",
+            "filename": "КП_0017_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный поставщик Центр» № 0017"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 3,
+          "expected": [
+            {
+              "document": "КП_0022",
+              "name": "iPhone 16 Pro Max",
+              "price_rub": "147990.00"
+            }
+          ],
+          "actual": {
+            "name": "iPhone 16 Pro Max",
+            "model": "iPhone 16 Pro Max",
+            "price_rub": "147990.00",
+            "filename": "КП_0022_ДЕМО_смартфоны.pdf",
+            "supplier": "ИП «Учебная мобильная техника» № 0022"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 4,
+          "expected": [
+            {
+              "document": "КП_0020",
+              "name": "iPhone 16 Pro Max",
+              "price_rub": "147108.00"
+            }
+          ],
+          "actual": {
+            "name": "iPhone 16 Pro Max",
+            "model": "iPhone 16 Pro Max",
+            "price_rub": "147108.00",
+            "filename": "КП_0020_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный поставщик Север» № 0020"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        },
+        {
+          "rank": 5,
+          "expected": [
+            {
+              "document": "КП_0005",
+              "name": "iPhone 16 Pro",
+              "price_rub": "119990.00"
+            },
+            {
+              "document": "КП_0014",
+              "name": "iPhone 16 Pro",
+              "price_rub": "119990.00"
+            }
+          ],
+          "actual": {
+            "name": "iPhone 16 Pro",
+            "model": "iPhone 16 Pro",
+            "price_rub": "119990.00",
+            "filename": "КП_0005_ДЕМО_смартфоны.pdf",
+            "supplier": "ООО «Учебный поставщик Центр» № 0005"
+          },
+          "match": true,
+          "reason": "Совпадает"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,184 @@
+[
+  {
+    "document": "KP-0038",
+    "model": "google/gemini-2.5-flash-lite",
+    "correct": 2,
+    "expected": 3,
+    "items": [
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Jura",
+        "model": "E8 Piano Black",
+        "price": "113980",
+        "currency": "RUB",
+        "price_evidence": "113 980",
+        "name": "Кофемашина автоматическая 1450Вт 15 бар 1.9л черна Jura E8 Piano Black",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1450",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.9",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Kitfort",
+        "model": "KT-7124",
+        "price": "9632",
+        "currency": "RUB",
+        "price_evidence": "9 632",
+        "name": "Кофеварка рожковая 1350Вт 15 бар 1.4л серебристая Kitfort KT-7124",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1350",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.4",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "DeLonghi",
+        "model": "ECAM 22.110.B31",
+        "price": "358",
+        "currency": "RUB",
+        "price_evidence": "358",
+        "name": "Кофемашина автоматическая 1450Вт 15 бар 1.8л черна DeLonghi ECAM 22.110.B31",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1450",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.8",
+            "unit": "л"
+          }
+        ]
+      }
+    ],
+    "usage": {
+      "cost": "0.0003124",
+      "prompt_tokens": 380,
+      "completion_tokens": 686
+    }
+  },
+  {
+    "document": "KP-0038",
+    "model": "qwen/qwen3.5-397b-a17b",
+    "correct": 2,
+    "expected": 3,
+    "items": [
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Jura",
+        "model": "E8 Piano Black",
+        "price": "113980",
+        "currency": "RUB",
+        "price_evidence": "113 980",
+        "name": "Кофемашина автоматическая 1450Вт 15 бар 1.9л черна",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1450",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.9",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Kitfort",
+        "model": "KT-7124",
+        "price": "9632",
+        "currency": "RUB",
+        "price_evidence": "9 632",
+        "name": "Кофеварка рожковая 1350Вт 15 бар 1.4л серебристая",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1350",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.4",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "DeLonghi",
+        "model": "ECAM 22.110.B",
+        "price": "358",
+        "currency": "RUB",
+        "price_evidence": "358",
+        "name": "Кофемашина автоматическая 1450Вт 15 бар 1.8л черна",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1450",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.8",
+            "unit": "л"
+          }
+        ]
+      }
+    ],
+    "usage": {
+      "cost": "0.002217",
+      "prompt_tokens": 400,
+      "completion_tokens": 679
+    }
+  }
+]

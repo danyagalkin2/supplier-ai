@@ -1,0 +1,37 @@
+.quality-view { display:grid; gap:18px; min-width:0 }
+.quality-view h3,.quality-view h4 { margin:0; }
+.q-tools,.q-export,.q-panel header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.q-tools,.q-panel header { justify-content:space-between; }
+.q-export { gap:6px; }
+.q-export span { margin-right:5px; }
+.q-export a { text-decoration:none; }
+.q-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.q-warning { padding:15px 18px; border-radius:10px; background:#fbf5e7; color:#654e28; border:1px solid #ecddbd; }
+.q-warning p { margin:5px 0 0; line-height:1.55; }
+.q-chart,.q-panel { padding:20px; min-width:0; }
+.q-chart p,.q-note { font-size:13px; line-height:1.5; margin:8px 0 14px; }
+.q-chart ul { display:grid; gap:10px; list-style:none; margin:14px 0 0; padding:0; }
+.q-chart li { display:grid; grid-template-columns:minmax(90px,1fr) minmax(35px,1.3fr) minmax(52px,auto); align-items:center; gap:10px; font-size:13px; }
+.q-chart b { text-align:right; font-variant-numeric:tabular-nums; }
+.q-track,.q-track i { display:block; height:7px; border-radius:3px; }
+.q-track { background:#edf2f1; overflow:hidden; }
+.q-track i { background:#86aaa5; }
+.q-track i.q-current { background:#147864; }
+.q-scroll { overflow-x:auto; }
+.q-panel .table { width:100%; border-collapse:collapse; text-align:left; }
+.q-panel header { margin-bottom:12px; }
+.q-panel th,.q-panel td { padding:9px 8px; }
+.q-case { border-top:1px solid #e4ebea; }
+.q-case > summary { display:grid; grid-template-columns:26px 1fr 56px 82px; gap:12px; padding:13px 2px; cursor:pointer; align-items:center; }
+.q-case > summary b { color:#517670; font-size:12px; }
+.q-case > summary > span:first-of-type { line-height:1.4; }
+.q-case > summary strong,.q-time { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.q-case > summary:hover,.q-case[open] > summary { color:#116658; }
+.q-detail { background:#f5f8f7; padding:14px; border-radius:8px; margin:0 0 12px; }
+.q-detail > p { margin:0 0 8px; }
+.q-observations { padding-top:12px; }
+.q-observations summary { cursor:pointer; }
+.q-observations article { padding-top:14px; }
+.q-text { white-space:pre-line; }
+@media (max-width:860px) { .q-grid {grid-template-columns:1fr} }
+@media (max-width:540px) { .q-time {display:none} .q-case > summary {grid-template-columns:24px 1fr 44px;gap:8px} .q-panel,.q-chart {padding:14px} }

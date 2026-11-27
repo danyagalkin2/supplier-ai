@@ -1,0 +1,271 @@
+[
+  {
+    "document": "19961",
+    "model": "google/gemini-2.5-flash-lite",
+    "correct": 4,
+    "expected": 4,
+    "items": [
+      {
+        "category": "Микроволновая печь",
+        "brand": "LG",
+        "model": "MS-2042DB",
+        "price": "5240.00",
+        "currency": "RUB",
+        "price_evidence": "5 240.00 ₽ × 5 = 26 200.00 ₽",
+        "name": "Микроволновая печь LG MS-2042DB",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "700",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "20",
+            "unit": "л"
+          },
+          {
+            "name": "управление",
+            "value": "механическое",
+            "unit": null
+          },
+          {
+            "name": "внутреннее покрытие",
+            "value": "EasyClean",
+            "unit": null
+          },
+          {
+            "name": "уровней мощности",
+            "value": "6",
+            "unit": null
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Daewoo",
+        "model": "KOR-5A0W",
+        "price": "4120.00",
+        "currency": "RUB",
+        "price_evidence": "4 120.00 ₽ × 4 = 16 480.00 ₽",
+        "name": "Микроволновая печь Daewoo KOR-5A0W",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "700",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "15",
+            "unit": "л"
+          },
+          {
+            "name": "управление",
+            "value": "механическое",
+            "unit": null
+          },
+          {
+            "name": "компактная",
+            "value": "true",
+            "unit": null
+          },
+          {
+            "name": "эко-режим",
+            "value": "true",
+            "unit": null
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Samsung",
+        "model": "ME81KRW-1",
+        "price": "6890.00",
+        "currency": "RUB",
+        "price_evidence": "6 890.00 ₽ × 4 = 27 560.00 ₽",
+        "name": "Микроволновая печь Samsung ME81KRW-1",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "800",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "23",
+            "unit": "л"
+          },
+          {
+            "name": "управление",
+            "value": "механическое",
+            "unit": null
+          },
+          {
+            "name": "внутреннее покрытие",
+            "value": "биокерамическое",
+            "unit": null
+          },
+          {
+            "name": "диаметр поддона",
+            "value": "288",
+            "unit": "мм"
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Bosch",
+        "model": "FFL020MS0",
+        "price": "8970.00",
+        "currency": "RUB",
+        "price_evidence": "8 970.00 ₽ × 2 = 17 940.00 ₽",
+        "name": "Микроволновая печь Bosch FFL020MS0",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "800",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "20",
+            "unit": "л"
+          },
+          {
+            "name": "управление",
+            "value": "электронное",
+            "unit": null
+          },
+          {
+            "name": "дисплей",
+            "value": "светодиодный",
+            "unit": null
+          },
+          {
+            "name": "таймер",
+            "value": "99",
+            "unit": "мин"
+          }
+        ]
+      }
+    ],
+    "usage": {
+      "cost": "0.000518",
+      "prompt_tokens": 500,
+      "completion_tokens": 1170
+    }
+  },
+  {
+    "document": "19961",
+    "model": "qwen/qwen3.5-397b-a17b",
+    "correct": 4,
+    "expected": 4,
+    "items": [
+      {
+        "category": "Микроволновая печь",
+        "brand": "LG",
+        "model": "MS-2042DB",
+        "price": "5240.00",
+        "currency": "RUB",
+        "price_evidence": "5 240.00 ₽ × 5 = 26 200.00 ₽",
+        "name": "Микроволновая печь LG MS-2042DB",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "700",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "20",
+            "unit": "л"
+          },
+          {
+            "name": "уровней мощности",
+            "value": "6",
+            "unit": null
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Daewoo",
+        "model": "KOR-5A0W",
+        "price": "4120.00",
+        "currency": "RUB",
+        "price_evidence": "4 120.00 ₽ × 4 = 16 480.00 ₽",
+        "name": "Микроволновая печь Daewoo KOR-5A0W",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "700",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "15",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Samsung",
+        "model": "ME81KRW-1",
+        "price": "6890.00",
+        "currency": "RUB",
+        "price_evidence": "6 890.00 ₽ × 4 = 27 560.00 ₽",
+        "name": "Микроволновая печь Samsung ME81KRW-1",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "800",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "23",
+            "unit": "л"
+          },
+          {
+            "name": "диаметр поддона",
+            "value": "288",
+            "unit": "мм"
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Bosch",
+        "model": "FFL020MS0",
+        "price": "8970.00",
+        "currency": "RUB",
+        "price_evidence": "8 970.00 ₽ × 2 = 17 940.00 ₽",
+        "name": "Микроволновая печь Bosch FFL020MS0",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "800",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "20",
+            "unit": "л"
+          },
+          {
+            "name": "таймер",
+            "value": "99",
+            "unit": "мин"
+          }
+        ]
+      }
+    ],
+    "usage": {
+      "cost": "0.0029094",
+      "prompt_tokens": 512,
+      "completion_tokens": 893
+    }
+  }
+]

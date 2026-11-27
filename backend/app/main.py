@@ -1,0 +1,304 @@
+import csv
+import io
+import json
+import os
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from . import auth
+from .catalog import offers_stmt, run_filters, search, serialize
+from .db import (DATA,ROOT, Activity,Attribute,Candidate,Category,Document,Job,Offer,Product,
+                 Review,SessionLocal,Supplier)
+from .files import MAX_BYTES,store_upload
+from .ingest import definitions,one,process,register
+from .llm import LLMClient,LLMError
+from .normalization import infer
+from .review import candidate_decision,category_decision,review_decision
+
+write_lock=threading.RLock()
+worker_lock=threading.Lock()
+
+
+def session():
+    with SessionLocal() as s:
+        yield s
+
+
+def required(s,cls,id):
+    row=s.get(cls,id)
+    if row is None:
+        raise HTTPException(404,'Запись не найдена')
+    return row
+
+
+def work(ids,paid=False):
+    with worker_lock:
+        for id in ids:
+            with SessionLocal() as s:
+                process(s,id,paid)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    with SessionLocal() as s:
+        # Paid requests interrupted in flight are never repeated by the startup worker.
+        waiting=list(s.scalars(select(Document.id).where(Document.status.in_(['queued','processing']))))
+    if waiting:
+        threading.Thread(target=work,args=(waiting,),daemon=True).start()
+    yield
+
+
+app=FastAPI(title='Supplier AI',lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+router=APIRouter(prefix='/api',dependencies=[Depends(auth.authenticated)])
+
+
+@app.middleware('http')
+async def same_origin(request:Request,call_next):
+    if request.method not in ('GET','HEAD','OPTIONS'):
+        origin=request.headers.get('origin')
+        if origin and urlsplit(origin).netloc!=request.headers.get('host'):
+            return JSONResponse({'detail':'Недопустимый источник запроса'},403)
+    response=await call_next(request)
+    response.headers['X-Content-Type-Options']='nosniff'
+    response.headers['Referrer-Policy']='same-origin'
+    response.headers['X-Frame-Options']='SAMEORIGIN'
+    if request.url.path.startswith('/api/'):
+        response.headers['Cache-Control']='no-store'
+    return response
+
+
+@app.exception_handler(ValueError)
+async def invalid(request,exc):
+    return JSONResponse({'detail':str(exc)},422)
+
+
+@app.exception_handler(LLMError)
+async def llm_error(request,exc):
+    return JSONResponse({'detail':str(exc)},503)
+
+
+class Login(BaseModel):
+    username:str=Field(max_length=80)
+    password:str=Field(max_length=1024)
+
+
+class Decision(BaseModel):
+    action:Literal['approve','reject','merge']
+    name:str|None=Field(default=None,max_length=200)
+    key:str|None=Field(default=None,max_length=80)
+    dtype:str|None=None
+    unit:str|None=Field(default=None,max_length=30)
+    price:str|float|None=None
+    currency:str|None=None
+    exchange_rate:str|float|None=None
+    supplier:str|None=Field(default=None,max_length=200)
+
+
+@app.post('/api/login')
+def login(data:Login,request:Request):
+    token=auth.login(request,data.username,data.password)
+    response=JSONResponse({'username':'admin'})
+    response.set_cookie('supplier_session',token,max_age=43200,httponly=True,samesite='strict',secure=request.url.scheme=='https')
+    return response
+
+
+@router.get('/me')
+def me():
+    return {'username':'admin'}
+
+
+@router.post('/logout')
+def logout(request:Request):
+    auth.logout(request)
+    res=JSONResponse({'ok':True})
+    res.delete_cookie('supplier_session')
+    return res
+
+
+@router.get('/dashboard')
+def dashboard(s=Depends(session)):
+    def count(cls,*conditions):
+        return s.scalar(select(func.count()).select_from(cls).where(*conditions))
+    stats={k:count(cls) for k,cls in [('documents',Document),('products',Product),('offers',Offer),('suppliers',Supplier)]}
+    stats.update(done=count(Document,Document.status=='done'),categories=count(Category,Category.status=='active'),
+                 attributes=count(Attribute),valid=count(Offer,Offer.status=='valid'),reviews=count(Review,Review.status=='pending'),
+                 candidates=count(Candidate,Candidate.status=='pending'),errors=count(Document,Document.status.in_(['error','partial','review'])))
+    cats=s.execute(select(Category.name,func.count(Offer.id)).join(Product,Product.category_id==Category.id).join(
+        Offer,Offer.product_id==Product.id).group_by(Category.name).order_by(func.count(Offer.id).desc())).all()
+    log=s.scalars(select(Activity).order_by(Activity.id.desc()).limit(6))
+    return dict(stats=stats,categories=[dict(name=n,count=c) for n,c in cats],budget=LLMClient().status(),
+                activity=[dict(message=a.message,at=a.created_at,id=a.document_id) for a in log])
+
+
+@router.get('/search')
+def find(q:str=Query(min_length=1,max_length=1200),s=Depends(session)):
+    return search(s,q)
+
+
+@router.post('/search/understand')
+def paid_search(q:str=Query(min_length=1,max_length=1200),s=Depends(session)):
+    from .paid import understand
+    start=time.monotonic()
+    plan=understand(s,q)
+    cat=one(s,Category,name=plan['category'],status='active')
+    filters=[dict(attribute=f['key'],label=f['key'],operator=f['operator'],value=f['value']) for f in plan['filters']]
+    return dict(category=plan['category'],filters=filters,warnings=plan['unresolved'],
+                results=run_filters(s,cat,filters) if cat and not plan['unresolved'] else [],seconds=time.monotonic()-start)
+
+
+@router.get('/search/export')
+def export_search(q:str=Query(max_length=1200),s=Depends(session)):
+    found=search(s,q)
+    out=io.StringIO()
+    writer=csv.writer(out,delimiter=';')
+    writer.writerow(['Позиция','Товар','Цена, ₽','Поставщик','Документ','Дата'])
+    for idx,r in enumerate(found['results'],1):
+        cells=[idx,r['name'],r['price_rub'],r['supplier'],r['filename'],r['date']]
+        writer.writerow(["'"+c if isinstance(c,str) and c.lstrip().startswith(('=','+','-','@')) else c for c in cells])
+    return Response('\ufeff'+out.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=offers.csv'})
+
+
+@router.get('/catalog')
+def catalog(s=Depends(session),category:str='',brand:str='',supplier:str=''):
+    stmt=offers_stmt().where(Offer.status=='valid',Category.status=='active')
+    for field,value in [(Category.name,category),(Product.brand,brand),(Supplier.name,supplier)]:
+        if value:
+            stmt=stmt.where(field==value)
+    return [serialize(row) for row in s.execute(stmt.order_by(Offer.price_rub,Offer.id))]
+
+
+@router.get('/documents')
+def documents(s=Depends(session)):
+    counts=dict(s.execute(select(Offer.document_id,func.count()).group_by(Offer.document_id)).all())
+    rows=s.execute(select(Document,Job).join(Job,Job.document_id==Document.id).order_by(Document.id.desc()))
+    return [dict(id=d.id,filename=d.filename,date=d.date,status=d.status,stage=j.stage,progress=j.progress,
+                 attempts=j.attempts,error=j.error,items=counts.get(d.id,0)) for d,j in rows]
+
+
+@router.get('/documents/{id}/items')
+def document_items(id:int,s=Depends(session)):
+    required(s,Document,id)
+    return [serialize(r) for r in s.execute(offers_stmt().where(Offer.document_id==id).order_by(Offer.line))]
+
+
+@router.get('/documents/{id}/pdf')
+def pdf(id:int,s=Depends(session)):
+    d=required(s,Document,id)
+    path=Path(d.path).resolve()
+    if not any(path.is_relative_to((DATA/p).resolve()) for p in ('raw','uploads')) or not path.is_file():
+        raise HTTPException(404,'Файл отсутствует в хранилище')
+    return FileResponse(path,media_type='application/pdf',filename=d.filename,content_disposition_type='inline')
+
+
+@router.post('/documents')
+async def upload(tasks:BackgroundTasks,file:UploadFile=File(...),s=Depends(session)):
+    contents=await file.read(MAX_BYTES+1)
+    saved=store_upload(file.filename or '',contents)
+    result,ids=[],[]
+    with write_lock:
+        for name,path in saved:
+            doc,new=register(s,path,name)
+            result.append(dict(id=doc.id,filename=name,duplicate=not new))
+            if new:
+                ids.append(doc.id)
+        s.commit()
+    if ids:
+        tasks.add_task(work,ids)
+    return dict(documents=result,queued=len(ids),duplicates=len(result)-len(ids))
+
+
+@router.post('/documents/{id}/retry')
+def retry(id:int,tasks:BackgroundTasks,paid:bool=False,s=Depends(session)):
+    with write_lock:
+        d=required(s,Document,id)
+        j=one(s,Job,document_id=id)
+        if d.status in ('queued','processing') or j.attempts>=4:
+            raise HTTPException(409,'Обработка уже запущена или исчерпаны четыре попытки')
+        if s.scalar(select(Review.id).where(Review.document_id==id,Review.status.in_(['approved','rejected']))) or s.scalar(
+                select(Candidate.id).where(Candidate.document_id==id,Candidate.status.in_(['approved','rejected']))):
+            raise HTTPException(409,'Документ содержит ручные решения. Для него доступны адресные исправления.')
+        d.status,j.stage,j.progress='queued','queued',0
+        s.commit()
+    tasks.add_task(work,[id],paid)
+    return {'queued':1}
+
+
+@router.get('/schema')
+def schema(s=Depends(session)):
+    cats=[]
+    for c in s.scalars(select(Category).order_by(Category.name)):
+        attrs=[dict(name=a.name,key=a.key,dtype=a.dtype,unit=a.unit,aliases=a.aliases) for a in definitions(s,c)]
+        cats.append(dict(id=c.id,name=c.name,status=c.status,attributes=attrs,schema_version=c.schema_version))
+    rows=s.execute(select(Candidate,Product,Category,Document,Offer).join(Product,Product.id==Candidate.product_id)
+                   .join(Category,Category.id==Product.category_id).join(Document,Document.id==Candidate.document_id)
+                   .join(Offer,Offer.product_id==Product.id).where(Candidate.status=='pending'))
+    return dict(categories=cats,candidates=[dict(id=c.id,name=c.name,value=c.value,category=cat.name,document_id=d.id,
+                evidence=o.evidence,filename=d.filename,dtype=infer(c.value)[0],unit=infer(c.value)[1]) for c,p,cat,d,o in rows])
+
+
+@router.post('/categories/{id}')
+def decide_category(id:int,data:Decision,s=Depends(session)):
+    category_decision(s,id,data)
+    s.commit()
+    return {'ok':True}
+
+
+@router.post('/candidates/{id}')
+def decide_candidate(id:int,data:Decision,s=Depends(session)):
+    candidate_decision(s,id,data)
+    s.commit()
+    return {'ok':True}
+
+
+@router.get('/reviews')
+def reviews(s=Depends(session)):
+    rows=s.execute(select(Review,Document,Offer,Product,Supplier).join(Document,Document.id==Review.document_id)
+        .outerjoin(Offer,Offer.id==Review.offer_id).outerjoin(Product,Product.id==Offer.product_id)
+        .outerjoin(Supplier,Supplier.id==Document.supplier_id).where(Review.status=='pending').order_by(Review.id.desc()))
+    return [dict(id=r.id,document_id=d.id,filename=d.filename,offer_id=r.offer_id,reason=r.reason,
+                 evidence=o.evidence if o else d.text[:2000],page=o.page if o else 1,name=p.name if p else None,
+                 price=str(o.price) if o and o.price is not None else None,currency=o.currency if o else None,
+                 exchange_rate=str(o.rate) if o and o.rate else None,supplier=sup.name if sup else None) for r,d,o,p,sup in rows]
+
+
+@router.post('/reviews/{id}')
+def review(id:int,data:Decision,s=Depends(session)):
+    review_decision(s,id,data)
+    s.commit()
+    return {'ok':True}
+
+
+@router.get('/quality')
+def quality():
+    p=ROOT/'evaluation/reports/latest.json'
+    if not p.exists():
+        raise HTTPException(404,'Запустите оценку на полном наборе')
+    return json.loads(p.read_text())
+
+
+@router.post('/quality')
+def run_quality():
+    from evaluation.benchmark import run_benchmark
+    return run_benchmark()
+
+
+@router.get('/quality/export')
+def quality_export(format:Literal['json','csv','md']='csv'):
+    p=ROOT/f'evaluation/reports/latest.{format}'
+    if not p.exists():
+        raise HTTPException(404,'Сначала запустите оценку')
+    return FileResponse(p,filename=p.name)
+
+
+app.include_router(router)
+if (ROOT/'frontend/dist').is_dir():
+    app.mount('/', StaticFiles(directory=ROOT/'frontend/dist',html=True),name='ui')

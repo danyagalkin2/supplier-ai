@@ -1,0 +1,233 @@
+{
+  "source": {
+    "file": "Сводная таблица (ТОП-5).xlsx",
+    "sha256": "7fc8caa82fdde03c3b516173bc84d19ce5aa2c3c58f1c1a88d217323e4c5cee4",
+    "sheets": [
+      "Анализ",
+      "Метрика",
+      "Метрики (5 показателей)"
+    ]
+  },
+  "queries": [
+    {
+      "id": "Q1",
+      "query": "Мне нужны телефоны Apple подешевле. Напиши мне топ-5 телефонов от представленных поставщиков.",
+      "source": "Анализ!A3, H3",
+      "school_query": "Телефоны Apple подешевле",
+      "expected": [
+        [
+          {
+            "document": "КП_0003",
+            "name": "iPhone 15",
+            "price_rub": "74990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0006",
+            "name": "iPhone 15",
+            "price_rub": "74990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0013",
+            "name": "iPhone 15",
+            "price_rub": "74990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0002",
+            "name": "iPhone 16",
+            "price_rub": "96990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0019",
+            "name": "iPhone 16 Pro",
+            "price_rub": "119985.00"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "Q2",
+      "query": "Мне нужны топ-5 телефонов с аккумулятором не ниже 5450 мА/ч и камерой выше 49 МП.",
+      "source": "Анализ!A4, H4",
+      "school_query": "Телефоны с аккумулятором от 5499 мА/ч и камерой от 49 МП (иначе не находит)",
+      "expected": [
+        [
+          {
+            "document": "КП_0007",
+            "name": "Realme GT 6",
+            "price_rub": "45990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0012",
+            "name": "Realme GT 6",
+            "price_rub": "45990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0002",
+            "name": "Motorola Edge 60 Pro",
+            "price_rub": "52990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0002",
+            "name": "Huawei Pura 80",
+            "price_rub": "71900.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0020",
+            "name": "OnePlus 13",
+            "price_rub": "78200.00"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "Q3",
+      "query": "Мне нужны топ-5 телефонов с объёмом встроенной памяти не ниже 511 Gb и ценой не превышающей 100000 рублей.",
+      "source": "Анализ!A5, H5",
+      "school_query": "Телефоны с объёмом встроенной памяти от 511 Gb и ценой до 100000 рублей",
+      "expected": [
+        [
+          {
+            "document": "КП_0002",
+            "name": "Motorola Edge 60 Pro",
+            "price_rub": "52990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0020",
+            "name": "OnePlus 13",
+            "price_rub": "78200.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0019",
+            "name": "OnePlus 13",
+            "price_rub": "78480.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0012",
+            "name": "OnePlus 13",
+            "price_rub": "78490.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0004",
+            "name": "OnePlus 13",
+            "price_rub": "78490.00"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "Q4",
+      "query": "Мне нужны топ-5 телефонов не дороже 15000 рублей и гарантией от 11 месяцев.",
+      "source": "Анализ!A6, H6",
+      "school_query": "Телефоны дешевле 15000 рублей и гарантией от 11 месяцев",
+      "expected": [
+        [
+          {
+            "document": "КП_0022",
+            "name": "Xiaomi Redmi 13C",
+            "price_rub": "9990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0018",
+            "name": "Xiaomi Redmi 13C",
+            "price_rub": "10490.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0003",
+            "name": "Xiaomi Redmi 13C",
+            "price_rub": "10990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0010",
+            "name": "Xiaomi Redmi 13C",
+            "price_rub": "10990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0022",
+            "name": "Tecno Spark 20",
+            "price_rub": "11490.00"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "Q5",
+      "query": "Мне нужны топ-5 самых дорогих телефонов с OLED экраном.",
+      "source": "Анализ!A7, H7",
+      "school_query": "Самые дорогие телефоны с OLED экраном",
+      "expected": [
+        [
+          {
+            "document": "КП_0011",
+            "name": "iPhone 16 Pro Max",
+            "price_rub": "149990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0017",
+            "name": "iPhone 16 Pro Max",
+            "price_rub": "149990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0022",
+            "name": "iPhone 16 Pro Max",
+            "price_rub": "147990.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0020",
+            "name": "iPhone 16 Pro Max",
+            "price_rub": "147108.00"
+          }
+        ],
+        [
+          {
+            "document": "КП_0005",
+            "name": "iPhone 16 Pro",
+            "price_rub": "119990.00"
+          },
+          {
+            "document": "КП_0014",
+            "name": "iPhone 16 Pro",
+            "price_rub": "119990.00"
+          }
+        ]
+      ]
+    }
+  ]
+}

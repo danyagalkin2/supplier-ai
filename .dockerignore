@@ -1,0 +1,17 @@
+**
+!backend
+!backend/**
+!frontend
+!frontend/package*.json
+!frontend/src
+!frontend/src/**
+!frontend/index.html
+!frontend/tsconfig.json
+!scripts
+!scripts/**
+!evaluation
+!evaluation/**
+!demo
+!demo/manifest.json
+!alembic.ini
+**/__pycache__

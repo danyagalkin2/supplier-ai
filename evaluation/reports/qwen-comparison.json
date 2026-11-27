@@ -1,0 +1,967 @@
+[
+  {
+    "document": "19961",
+    "model": "google/gemini-2.5-flash-lite",
+    "correct": 4,
+    "expected": 4,
+    "returned": 4,
+    "usage": {
+      "cost": "0.0004694",
+      "prompt_tokens": 406,
+      "completion_tokens": 1072
+    },
+    "items": [
+      {
+        "category": "Микроволновая печь",
+        "brand": "LG",
+        "model": "MS-2042DB",
+        "price": "5240.00",
+        "currency": "₽",
+        "price_evidence": "5 240.00 ₽",
+        "name": "Микроволновая печь LG MS-2042DB",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "700",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "20",
+            "unit": "л"
+          },
+          {
+            "name": "управление",
+            "value": "механическое",
+            "unit": null
+          },
+          {
+            "name": "внутреннее покрытие",
+            "value": "EasyClean",
+            "unit": null
+          },
+          {
+            "name": "уровней мощности",
+            "value": "6",
+            "unit": null
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Daewoo",
+        "model": "KOR-5A0W",
+        "price": "4120.00",
+        "currency": "₽",
+        "price_evidence": "4 120.00 ₽",
+        "name": "Микроволновая печь Daewoo KOR-5A0W",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "700",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "15",
+            "unit": "л"
+          },
+          {
+            "name": "управление",
+            "value": "механическое",
+            "unit": null
+          },
+          {
+            "name": "особенности",
+            "value": "компактная, эко-режим",
+            "unit": null
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Samsung",
+        "model": "ME81KRW-1",
+        "price": "6890.00",
+        "currency": "₽",
+        "price_evidence": "6 890.00 ₽",
+        "name": "Микроволновая печь Samsung ME81KRW-1",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "800",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "23",
+            "unit": "л"
+          },
+          {
+            "name": "управление",
+            "value": "механическое",
+            "unit": null
+          },
+          {
+            "name": "внутреннее покрытие",
+            "value": "биокерамическое",
+            "unit": null
+          },
+          {
+            "name": "диаметр поддона",
+            "value": "288",
+            "unit": "мм"
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Bosch",
+        "model": "FFL020MS0",
+        "price": "8970.00",
+        "currency": "₽",
+        "price_evidence": "8 970.00 ₽",
+        "name": "Микроволновая печь Bosch FFL020MS0",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "800",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "20",
+            "unit": "л"
+          },
+          {
+            "name": "управление",
+            "value": "электронное",
+            "unit": null
+          },
+          {
+            "name": "дисплей",
+            "value": "светодиодный",
+            "unit": null
+          },
+          {
+            "name": "таймер",
+            "value": "99",
+            "unit": "мин"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "document": "19961",
+    "model": "qwen/qwen3.5-397b-a17b",
+    "correct": 0,
+    "expected": 4,
+    "returned": 4,
+    "usage": {
+      "cost": "0.00270555",
+      "prompt_tokens": 419,
+      "completion_tokens": 839
+    },
+    "items": [
+      {
+        "category": "Микроволновая печь",
+        "brand": "LG",
+        "model": "MS-2042DB",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "5 240.00 ₽ × 5 = 26 200.00 ₽",
+        "name": "Микроволновая печь LG MS-2042DB",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "700",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "20",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Daewoo",
+        "model": "KOR-5A0W",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "4 120.00 ₽ × 4 = 16 480.00 ₽",
+        "name": "Микроволновая печь Daewoo KOR-5A0W",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "700",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "15",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Samsung",
+        "model": "ME81KRW-1",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "6 890.00 ₽ × 4 = 27 560.00 ₽",
+        "name": "Микроволновая печь Samsung ME81KRW-1",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "800",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "23",
+            "unit": "л"
+          },
+          {
+            "name": "диаметр поддона",
+            "value": "288",
+            "unit": "мм"
+          }
+        ]
+      },
+      {
+        "category": "Микроволновая печь",
+        "brand": "Bosch",
+        "model": "FFL020MS0",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "8 970.00 ₽ × 2 = 17 940.00 ₽",
+        "name": "Микроволновая печь Bosch FFL020MS0",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "800",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "20",
+            "unit": "л"
+          },
+          {
+            "name": "таймер",
+            "value": "99",
+            "unit": "мин"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "document": "19287",
+    "model": "google/gemini-2.5-flash-lite",
+    "correct": 2,
+    "expected": 2,
+    "returned": 2,
+    "usage": {
+      "cost": "0.0002665",
+      "prompt_tokens": 305,
+      "completion_tokens": 590
+    },
+    "items": [
+      {
+        "category": "Чайник электрический",
+        "brand": "Tefal",
+        "model": "KO 3711",
+        "price": "2890.00",
+        "currency": "руб.",
+        "price_evidence": "2 890.00 руб./ед.",
+        "name": "Чайник электрический Tefal KO 3711",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "2400",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "1.7",
+            "unit": "л"
+          },
+          {
+            "name": "корпус",
+            "value": "пластик/нерж. сталь",
+            "unit": null
+          },
+          {
+            "name": "система защиты от накипи",
+            "value": "true",
+            "unit": null
+          },
+          {
+            "name": "индикатор включения",
+            "value": "true",
+            "unit": null
+          }
+        ]
+      },
+      {
+        "category": "Чайник электрический",
+        "brand": "Philips",
+        "model": "HD9350",
+        "price": "3420.00",
+        "currency": "руб.",
+        "price_evidence": "3 420.00 руб./ед.",
+        "name": "Чайник электрический Philips HD9350",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "2200",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "1.5",
+            "unit": "л"
+          },
+          {
+            "name": "корпус",
+            "value": "нерж. сталь",
+            "unit": null
+          },
+          {
+            "name": "двойные стенки",
+            "value": "true",
+            "unit": null
+          },
+          {
+            "name": "индикатор уровня воды",
+            "value": "true",
+            "unit": null
+          },
+          {
+            "name": "фильтр от накипи",
+            "value": "true",
+            "unit": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "document": "19287",
+    "model": "qwen/qwen3.5-397b-a17b",
+    "correct": 0,
+    "expected": 2,
+    "returned": 2,
+    "usage": {
+      "cost": "0.00122295",
+      "prompt_tokens": 311,
+      "completion_tokens": 361
+    },
+    "items": [
+      {
+        "category": "Чайник электрический",
+        "brand": "Tefal",
+        "model": "KO 3711",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "2 890.00 руб./ед.",
+        "name": "Чайник электрический Tefal KO 3711",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "2400",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "1.7",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "Чайник электрический",
+        "brand": "Philips",
+        "model": "HD9350",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "3 420.00 руб./ед.",
+        "name": "Чайник электрический Philips HD9350",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "2200",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём",
+            "value": "1.5",
+            "unit": "л"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "document": "80010",
+    "model": "google/gemini-2.5-flash-lite",
+    "correct": 3,
+    "expected": 3,
+    "returned": 3,
+    "usage": {
+      "cost": "0.0003058",
+      "prompt_tokens": 406,
+      "completion_tokens": 663
+    },
+    "items": [
+      {
+        "category": "Мультиварка",
+        "brand": "Cuckoo",
+        "model": "CMC-HE1055F",
+        "price": "14500.00",
+        "currency": "руб.",
+        "price_evidence": "14 500.00 руб.",
+        "name": "Мультиварка Cuckoo CMC-HE1055F",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "1080",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём чаши",
+            "value": "5",
+            "unit": "л"
+          },
+          {
+            "name": "нагрев",
+            "value": "индукционный",
+            "unit": null
+          },
+          {
+            "name": "программ",
+            "value": "12",
+            "unit": null
+          }
+        ]
+      },
+      {
+        "category": "Мультиварка",
+        "brand": "Polaris",
+        "model": "PMC 0517AD",
+        "price": "5280.00",
+        "currency": "руб.",
+        "price_evidence": "5 280.00 руб.",
+        "name": "Мультиварка Polaris PMC 0517AD",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "860",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём чаши",
+            "value": "5",
+            "unit": "л"
+          },
+          {
+            "name": "программ",
+            "value": "17",
+            "unit": null
+          }
+        ]
+      },
+      {
+        "category": "Мультиварка",
+        "brand": "Tefal",
+        "model": "RK812140",
+        "price": "9870.00",
+        "currency": "руб.",
+        "price_evidence": "9 870.00 руб.",
+        "name": "Мультиварка Tefal RK812140",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "750",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём чаши",
+            "value": "5",
+            "unit": "л"
+          },
+          {
+            "name": "программ",
+            "value": "45",
+            "unit": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "document": "80010",
+    "model": "qwen/qwen3.5-397b-a17b",
+    "correct": 0,
+    "expected": 3,
+    "returned": 3,
+    "usage": {
+      "cost": "0.00181905",
+      "prompt_tokens": 429,
+      "completion_tokens": 542
+    },
+    "items": [
+      {
+        "category": "Мультиварка",
+        "brand": "Cuckoo",
+        "model": "CMC-HE1055F",
+        "price": null,
+        "currency": "руб.",
+        "price_evidence": "14 500.00 руб.",
+        "name": "Мультиварка Cuckoo CMC-HE1055F",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "1080",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём чаши",
+            "value": "5",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "Мультиварка",
+        "brand": "Polaris",
+        "model": "PMC 0517AD",
+        "price": null,
+        "currency": "руб.",
+        "price_evidence": "5 280.00 руб.",
+        "name": "Мультиварка Polaris PMC 0517AD",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "860",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём чаши",
+            "value": "5",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "Мультиварка",
+        "brand": "Tefal",
+        "model": "RK812140",
+        "price": null,
+        "currency": "руб.",
+        "price_evidence": "9 870.00 руб.",
+        "name": "Мультиварка Tefal RK812140",
+        "attributes": [
+          {
+            "name": "мощность",
+            "value": "750",
+            "unit": "Вт"
+          },
+          {
+            "name": "объём чаши",
+            "value": "5",
+            "unit": "л"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "document": "KP-0038",
+    "model": "google/gemini-2.5-flash-lite",
+    "correct": 2,
+    "expected": 3,
+    "returned": 3,
+    "usage": {
+      "cost": "0.0003062",
+      "prompt_tokens": 286,
+      "completion_tokens": 694
+    },
+    "items": [
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Jura",
+        "model": "E8 Piano Black",
+        "price": "113980",
+        "currency": "руб",
+        "price_evidence": "113 980",
+        "name": "Кофемашина автоматическая 1450Вт 15 бар 1.9л черна Jura E8 Piano Black",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1450",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.9",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Kitfort",
+        "model": "KT-7124",
+        "price": "9632",
+        "currency": "руб",
+        "price_evidence": "9 632",
+        "name": "Кофеварка рожковая 1350Вт 15 бар 1.4л серебристая Kitfort KT-7124",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1350",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.4",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "DeLonghi",
+        "model": "ECAM 22.110.B31",
+        "price": "358",
+        "currency": "руб",
+        "price_evidence": "358",
+        "name": "Кофемашина автоматическая 1450Вт 15 бар 1.8л черна DeLonghi ECAM 22.110.B31",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1450",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.8",
+            "unit": "л"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "document": "KP-0038",
+    "model": "qwen/qwen3.5-397b-a17b",
+    "correct": 0,
+    "expected": 3,
+    "returned": 3,
+    "usage": {
+      "cost": "0.00242715",
+      "prompt_tokens": 307,
+      "completion_tokens": 763
+    },
+    "items": [
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Jura",
+        "model": "E8 Piano Black",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "113 980",
+        "name": "Кофемашина автоматическая 1450Вт 15 бар 1.9л черна",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1450",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.9",
+            "unit": "л"
+          },
+          {
+            "name": "Цвет",
+            "value": "черна",
+            "unit": null
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Kitfort",
+        "model": "KT-7124",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "9 632",
+        "name": "Кофеварка рожковая 1350Вт 15 бар 1.4л серебристая",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1350",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.4",
+            "unit": "л"
+          },
+          {
+            "name": "Цвет",
+            "value": "серебристая",
+            "unit": null
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "DeLonghi",
+        "model": "ECAM 22.110.B31",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "358",
+        "name": "Кофемашина автоматическая 1450Вт 15 бар 1.8л черна",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1450",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.8",
+            "unit": "л"
+          },
+          {
+            "name": "Цвет",
+            "value": "черна",
+            "unit": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "document": "KP-0012",
+    "model": "google/gemini-2.5-flash-lite",
+    "correct": 3,
+    "expected": 3,
+    "returned": 3,
+    "usage": {
+      "cost": "0.0003137",
+      "prompt_tokens": 289,
+      "completion_tokens": 712
+    },
+    "items": [
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Saeco",
+        "model": "Xelsis SM7685",
+        "price": "94075",
+        "currency": "руб",
+        "price_evidence": "94 075 руб",
+        "name": "Кофемашина автоматическая 1500Вт 15 бар 1.7л сереб Saeco Xelsis SM7685",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1500",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.7",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "DeLonghi",
+        "model": "ECAM 250.31.SB",
+        "price": "43396",
+        "currency": "руб",
+        "price_evidence": "43 396 руб",
+        "name": "Кофемашина автоматическая 1450Вт 15 бар 1.8л сереб DeLonghi ECAM 250.31.SB",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1450",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.8",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Philips",
+        "model": "EP2224/40",
+        "price": "31477",
+        "currency": "руб",
+        "price_evidence": "31 477 руб",
+        "name": "Кофемашина автоматическая 1500Вт 15 бар 1.8л черна Philips EP2224/40",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1500",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.8",
+            "unit": "л"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "document": "KP-0012",
+    "model": "qwen/qwen3.5-397b-a17b",
+    "correct": 0,
+    "expected": 3,
+    "returned": 3,
+    "usage": {
+      "cost": "0.0021666",
+      "prompt_tokens": 308,
+      "completion_tokens": 676
+    },
+    "items": [
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Saeco",
+        "model": "Xelsis SM7685",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "94 075",
+        "name": "Кофемашина автоматическая 1500Вт 15 бар 1.7л сереб",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1500",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.7",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "DeLonghi",
+        "model": "ECAM 250.31.SB",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "43 396",
+        "name": "Кофемашина автоматическая 1450Вт 15 бар 1.8л сереб",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1450",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.8",
+            "unit": "л"
+          }
+        ]
+      },
+      {
+        "category": "кофемашины и кофеварки",
+        "brand": "Philips",
+        "model": "EP2224/40",
+        "price": null,
+        "currency": "RUB",
+        "price_evidence": "31 477",
+        "name": "Кофемашина автоматическая 1500Вт 15 бар 1.8л черна",
+        "attributes": [
+          {
+            "name": "Мощность",
+            "value": "1500",
+            "unit": "Вт"
+          },
+          {
+            "name": "Давление",
+            "value": "15",
+            "unit": "бар"
+          },
+          {
+            "name": "Объем",
+            "value": "1.8",
+            "unit": "л"
+          }
+        ]
+      }
+    ]
+  }
+]

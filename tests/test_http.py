@@ -1,0 +1,41 @@
+import io
+from pathlib import Path
+from zipfile import ZipFile
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+from backend.app import auth,files,ingest,main
+from backend.app.db import Base,make_engine
+
+
+def test_authenticated_upload_review_retry_export(tmp_path,monkeypatch):
+    db=make_engine('sqlite:///'+str(tmp_path/'test.db'))
+    Base.metadata.create_all(db)
+    monkeypatch.setattr(main,'SessionLocal',sessionmaker(db,expire_on_commit=False))
+    monkeypatch.setattr(files,'DATA',tmp_path)
+    monkeypatch.setattr(ingest,'DATA',tmp_path)
+    monkeypatch.setattr(main,'DATA',tmp_path)
+    monkeypatch.setattr(auth,'PASSWORD_FILE',tmp_path/'pw')
+    auth.set_password('TemporaryTestPassword')
+    filename='A-multiple.pdf'
+    contents=(Path('demo/synthetic_documents')/filename).read_bytes()
+    with TestClient(main.app) as c:
+        assert c.get('/api/catalog').status_code==401
+        assert c.post('/api/login',json={'username':'admin','password':'TemporaryTestPassword'}).status_code==200
+        buf=io.BytesIO()
+        with ZipFile(buf,'w') as z:
+            z.writestr(filename,contents)
+        result=c.post('/api/documents',files={'file':('offers.zip',buf.getvalue())}).json()
+        assert result['queued']==1
+        doc=result['documents'][0]['id']
+        assert c.get(f'/api/documents/{doc}/pdf').content==contents
+        assert len(c.get(f'/api/documents/{doc}/items').json())==2
+        assert c.post('/api/documents',files={'file':(filename,contents)}).json()['duplicates']==1
+        assert c.post(f'/api/documents/{doc}/retry').status_code==200
+        assert len(c.get(f'/api/documents/{doc}/items').json())==2
+        schema=c.get('/api/schema').json()
+        cat=schema['categories'][0]
+        assert c.post(f'/api/categories/{cat["id"]}',json={'action':'approve'}).status_code==200
+        assert len(c.get('/api/search',params={'q':'Чайники'}).json()['results'])==2
+        assert '2480.50' in c.get('/api/search/export',params={'q':'Чайники'}).text
+        assert c.post('/api/logout').status_code==200
+        assert c.get(f'/api/documents/{doc}/pdf').status_code==401
