@@ -58,5 +58,21 @@ def test_authenticated_upload_review_retry_export(tmp_path, monkeypatch):
             'action': 'approve', 'name': 'Чайник Veya K-Plus', 'supplier': revs[0]['suppliers'][0],
             'price': '3100', 'currency': 'RUB'
         }).status_code == 200
+
+        # Quality screen starts empty and blocks evaluation until smartphones are uploaded.
+        q_empty = c.get('/api/quality').json()
+        assert q_empty['report'] is None and q_empty['has_smartphones'] is False
+        assert c.post('/api/quality').status_code == 422
+
+        # Uploading smartphone corpus works without spamming duplicate camera proposals, then quality check succeeds.
+        phones_zip = Path('demo/benchmark_phones/Смартфоны-для-загрузки.zip').read_bytes()
+        c.post('/api/documents', files={'file': ('phones.zip', phones_zip)})
+        schema_after = c.get('/api/schema').json()
+        assert schema_after['candidates'] == []
+        q_report = c.post('/api/quality')
+        assert q_report.status_code == 200
+        assert q_report.json()['comparison'][-1]['points'] == 25
+        assert c.get('/api/quality').json()['comparison'][-1]['points'] == 25
+        assert 'Supplier AI' in c.get('/api/quality/export?format=csv').text
         assert c.post('/api/logout').status_code == 200
         assert c.get(f'/api/documents/{doc}/pdf').status_code == 401

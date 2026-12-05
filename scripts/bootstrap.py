@@ -34,7 +34,7 @@ def bootstrap(mode, *, reset=False):
                 if path.exists():
                     path.unlink()
             shutil.rmtree(data_root/'benchmark_phones_raw',ignore_errors=True)
-        os.environ['SUPPLIER_DATABASE_URL']=custom_db or f'sqlite:///{data_root}/benchmark_phones.sqlite3'
+        os.environ['SUPPLIER_DATABASE_URL']=custom_db or f'sqlite:///{(data_root / "benchmark_phones.sqlite3").as_posix()}'
     from alembic import command
     from alembic.config import Config
     from backend.app.db import DATA, Dataset, SessionLocal

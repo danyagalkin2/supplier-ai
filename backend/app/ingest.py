@@ -91,12 +91,23 @@ def _unique_key(s, cls, base_name):
     return candidate
 
 
-def _vocab_match(raw_name):
+def _vocab_match(raw_name, value=None):
     target = norm(raw_name)
-    for key, (label, dtype, unit, aliases) in VOCAB.items():
-        if target in {norm(key), norm(label), *(norm(a) for a in aliases)}:
-            return key, label, dtype, unit, aliases
-    return None
+    matches = [
+        (key, label, dtype, unit, aliases)
+        for key, (label, dtype, unit, aliases) in VOCAB.items()
+        if target in {norm(key), norm(label), *(norm(a) for a in aliases)}
+    ]
+    if not matches:
+        return None
+    if value is not None:
+        for item in matches:
+            try:
+                typed(value, item[2], item[3])
+                return item
+            except ValueError:
+                pass
+    return matches[0]
 
 
 def _similar_attribute(cat_attrs, raw_name):
@@ -251,7 +262,7 @@ def record_item(s, doc, line, item, majority_keys=None):
                 continue
 
         # 2. Standard vocabulary attribute (auto-bound quietly with Russian name & unit).
-        vocab = _vocab_match(key)
+        vocab = _vocab_match(key, value)
         if vocab:
             v_key, v_name, v_dtype, v_unit, v_aliases = vocab
             try:

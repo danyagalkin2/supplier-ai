@@ -31,6 +31,9 @@ def test_invalid_ocr_tax_total_requires_review():
     )
     row, = parse_page(text, "Микроволновые печи", 2)
     assert row["price"] is None
+    assert row["arithmetic_mismatch"] is True
+    assert row["suggested_price"] == "8970.00"
+    assert "7475.00" in row["suggested_reason"]
     assert row["page"] == 2
     assert row["attributes"] == {"power_w": 800, "chamber_l": 20}
 

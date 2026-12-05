@@ -13,7 +13,7 @@ def restore():
     run=root/'data/runtime'
     run.mkdir(parents=True,exist_ok=True)
     path=run/f'demo-{uuid4().hex}.sqlite3'
-    url='sqlite:///'+str(path)
+    url='sqlite:///'+path.as_posix()
     subprocess.run([sys.executable,'-m','scripts.bootstrap','demo'],cwd=root,
                    env={**os.environ,'SUPPLIER_DATABASE_URL':url},check=True)
     cfg=run/'database.url'

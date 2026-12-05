@@ -14,7 +14,7 @@ type Item = {
 type Attribute = { key: string; name: string; dtype: string; unit?: string; aliases?: string[] };
 type Category = { id: number; name: string; key?: string; aliases?: string[]; status: string; attributes: Attribute[] };
 type Candidate = {
-  id: number; name: string; value: unknown; category: string; filename: string;
+  id: number; name: string; value: unknown; values?: unknown[]; count?: number; category: string; filename: string;
   document_id: number; evidence?: string; unit?: string; dtype?: string;
 };
 type NotificationRow = {
@@ -27,7 +27,8 @@ type NotificationRow = {
 type SchemaData = { categories: Category[]; candidates: Candidate[]; notifications?: NotificationRow[] };
 type Review = { id: number; document_id: number; offer_id?: number; filename: string; reason: string;
   evidence?: string; scanned_text?: string; ocr?: boolean; doc_date?: string; page?: number; name?: string;
-  price?: string; currency?: string; exchange_rate?: string; supplier?: string; supplier_known?: boolean; suppliers?: string[] };
+  price?: string; currency?: string; exchange_rate?: string; suggested_price?: string | null; suggested_reason?: string | null;
+  supplier?: string; supplier_known?: boolean; suppliers?: string[] };
 
 const states: Record<string,string> = {
   new:'Загружен', queued:'В очереди', pending:'На согласовании', parsing:'Распознавание',
@@ -156,9 +157,10 @@ function CandidateForm({c,categories,save,busy}:{c:Candidate;categories:Category
   const [name,setName]=useState(c.name),[dtype,setDtype]=useState(c.dtype||'string'),[unit,setUnit]=useState(c.unit||''),[target,setTarget]=useState('');
   const attrs=categories.find(cat=>cat.name===c.category)?.attributes||[];
   const url='/api/candidates/'+c.id;
+  const sampleValues = c.values?.length ? c.values.map(v=>String(v)).join(', ') : String(c.value??'—');
   return <article className="op-proposal">
-    <div className="op-listhead"><h4>{c.name}</h4><span className="op-tag">{c.category}</span></div>
-    <p>Извлечено значение <b>{String(c.value??'—')}</b> · <PdfLink id={c.document_id}/></p>
+    <div className="op-listhead"><h4>{c.name} {(c.count??1)>1&&<span className="op-count">в {c.count} поз.</span>}</h4><span className="op-tag">{c.category}</span></div>
+    <p>Извлечено: <b>{sampleValues}</b> · <PdfLink id={c.document_id}/></p>
     <details><summary>Основание · {c.filename}</summary><blockquote>{c.evidence||'Фрагмент не указан'}</blockquote></details>
     <div className="op-fields"><label>Название<input value={name} onChange={e=>setName(e.target.value)}/></label>
       <label>Тип<select value={dtype} onChange={e=>setDtype(e.target.value)}>{Object.entries(types).map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>
@@ -312,9 +314,10 @@ function Correction({review,onChange}:{review:Review;onChange:()=>Promise<void>}
   const [fields,setFields]=useState({name:review.name||'',supplier:review.supplier||'',price:review.price??'',currency:review.currency||'RUB',exchange_rate:review.exchange_rate??''});
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[view,setView]=useState<'evidence'|'scan'|'pdf'>('evidence');
   function update(key:keyof typeof fields,value:string){setFields(prev=>({...prev,[key]:value}));}
-  async function submit(action:'approve'|'reject'){
+  async function submit(action:'approve'|'reject', overridePrice?:string){
     setBusy(true);setError('');
-    const data=action==='reject'?{action}:{action,...fields,price:String(fields.price).replace(',','.'),exchange_rate:fields.currency==='RUB'?undefined:String(fields.exchange_rate).replace(',','.')};
+    const nextPrice = overridePrice ?? fields.price;
+    const data=action==='reject'?{action}:{action,...fields,price:String(nextPrice).replace(',','.'),exchange_rate:fields.currency==='RUB'?undefined:String(fields.exchange_rate).replace(',','.')};
     try{await api('/api/reviews/'+review.id,post(data));await onChange();}
     catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
@@ -328,6 +331,14 @@ function Correction({review,onChange}:{review:Review;onChange:()=>Promise<void>}
   const suggestions = (review.suppliers||[]).filter(s=>s!==fields.supplier).slice(0,8);
   return <section className="panel op-detail"><div className="op-listhead"><h3>{review.offer_id?'Проверка предложения':'Проверка документа'}</h3><PdfLink id={review.document_id} page={review.page}/></div>
     <div className="op-reason"><AlertCircle size={17}/><span><b>Что не прошло проверку:</b> {review.reason}</span></div>
+    {review.suggested_price&&<div className="op-notice op-inline" style={{justifyContent:'space-between'}}>
+      <span><b>Расчётная подсказка:</b> {currencyFmt(review.suggested_price,fields.currency)} {review.suggested_reason?`(${review.suggested_reason})`:''}</span>
+      <button type="button" className="btn primary" disabled={busy} onClick={()=>{
+        const sp = review.suggested_price!;
+        update('price', sp);
+        if(fields.name.trim() && fields.supplier.trim()) void submit('approve', sp);
+      }}>Принять {currencyFmt(review.suggested_price,fields.currency)}</button>
+    </div>}
     <div className="op-facts">
       <div><small>Распознавание</small><strong>{review.ocr?'Скан (OCR)':'Текстовый PDF'}</strong></div>
       <div><small>Поставщик в документе</small><strong>{review.supplier||'Не распознан'}</strong></div>

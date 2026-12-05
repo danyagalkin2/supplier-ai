@@ -16,17 +16,20 @@ from docling_core.types.doc import ContentLayer
 from docling_core.types.doc.page import TextCellUnit
 from docling_parse.pdf_parser import DoclingPdfParser
 
-PARSER_VERSION = "docling-v2"
+PARSER_VERSION = "docling-v3"
 MONEY = r"(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?"
 CATEGORIES = {
     "чайник": ("Чайники электрические", "kettle_l"),
     "мультиварк": ("Мультиварки", "bowl_l"),
     "микроволнов": ("Микроволновые печи", "chamber_l"),
     "кофе": ("Кофемашины и кофеварки", "reservoir_l"),
+    "смартфон": ("Смартфоны", None),
+    "телефон": ("Смартфоны", None),
 }
-PRODUCT = r"(?:Чайник\b|Мультиварка\b|Микроволновая\s+печь\b|Кофемашина\b|Кофеварка\b)"
-BRANDS = ("Bialetti Bosch Braun Bork Cuckoo Daewoo DeLonghi Electrolux Gorenje Jura Kitfort Krups LG "
-          "Midea Moulinex Nivona Panasonic Philips Polaris Redmond Saeco Samsung Scarlett Tefal Xiaomi Yummy").split()
+PRODUCT = r"(?:Чайник\b|Мультиварка\b|Микроволновая\s+печь\b|Кофемашина\b|Кофеварка\b|Смартфон\b|Телефон\b)"
+BRANDS = ("Apple Bialetti Bosch Braun Bork Cuckoo Daewoo DeLonghi Electrolux Gorenje Honor Huawei Jura "
+          "Kitfort Krups LG Midea Motorola Moulinex Nivona OnePlus Panasonic Philips Polaris Realme "
+          "Redmond Saeco Samsung Scarlett Tecno Tefal Xiaomi Yummy").split()
 _BRAND_MAP = {b.lower(): b for b in BRANDS}
 _LAT_TO_CYR = str.maketrans({
     "A": "А", "a": "а", "B": "В", "C": "С", "c": "с", "E": "Е", "e": "е",
@@ -75,13 +78,14 @@ def atomic_write(path, content):
     os.replace(f.name, path)
 
 
-@lru_cache(maxsize=2)
-def _converter(use_ocr: bool) -> DocumentConverter:
+@lru_cache(maxsize=4)
+def _converter(use_ocr: bool, scale: float = 2.0) -> DocumentConverter:
     if use_ocr:
         opts = PdfPipelineOptions(
             do_ocr=True,
             do_table_structure=True,
-            ocr_options=RapidOcrOptions(lang=["iso:ru"], mode=OcrMode.FULL_PAGE),
+            images_scale=scale,
+            ocr_options=RapidOcrOptions(lang=["iso:ru"], mode=OcrMode.FULL_PAGE, scale=scale),
         )
     else:
         opts = PdfPipelineOptions(do_ocr=False, do_table_structure=True)
@@ -225,10 +229,10 @@ def _markdown_to_lines(md: str) -> str:
     return "\n".join(out)
 
 
-def _docling_extract(path: Path, use_ocr: bool) -> str:
+def _docling_extract(path: Path, use_ocr: bool, scale: float = 2.0) -> str:
     if not use_ocr:
         return _extract_text_docling_parse(path)
-    res = _converter(True).convert(str(path))
+    res = _converter(True, scale).convert(str(path))
     doc = res.document
     page_numbers = sorted(doc.pages.keys()) if getattr(doc, "pages", None) else [None]
     pages = []
@@ -417,16 +421,39 @@ def parse_page(text, category, page):
                 price, cur = amounts[1], "RUB"
             if i+1 < end and not re.search(r"[а-яё]{3,}", lines[i+1], re.I) and not re.match(r"^\s*\d+\s*[.|)]", lines[i+1]):
                 name += " " + lines[i+1].strip()
+            suggested_price = None
+            suggested_reason = None
+            arithmetic_mismatch = False
             if head_price and price:
                 before_tax = number(head_price[1])
                 tax = number(amounts[0])
+                vat_calc = (before_tax + tax).quantize(Decimal("0.01"))
                 if abs(before_tax + tax - number(price)) > Decimal("0.02"):
+                    arithmetic_mismatch = True
                     price = None
+                    if len(amounts) == 3:
+                        qty_match = re.search(re.escape(amounts[1]) + r"[\s|]+(\d+)\.?[\s|]+" + re.escape(amounts[2]) + r"\s*\|?$", tail.strip())
+                        if qty_match and int(qty_match[1]) > 0 and vat_calc * int(qty_match[1]) == number(amounts[2]):
+                            suggested_price = str(vat_calc)
+                            suggested_reason = f"По НДС ({before_tax} + {tax}) и итогу ({amounts[2]} / {qty_match[1]})"
+                    if not suggested_price:
+                        suggested_price = str(vat_calc)
+                        suggested_reason = f"По сумме с НДС ({before_tax} + {tax})"
                 elif len(amounts) == 3:
                     qty_match = re.search(re.escape(amounts[1]) + r"[\s|]+(\d+)\.?[\s|]+" + re.escape(amounts[2]) + r"\s*\|?$", tail.strip())
                     if qty_match and number(price) * int(qty_match[1]) != number(amounts[2]):
+                        arithmetic_mismatch = True
+                        qty_val = int(qty_match[1])
+                        total_val = number(amounts[2])
                         price = None
+                        if qty_val > 0 and (total_val / qty_val).quantize(Decimal("0.01")) * qty_val == total_val:
+                            unit_calc = (total_val / qty_val).quantize(Decimal("0.01"))
+                            suggested_price = str(unit_calc)
+                            suggested_reason = f"По итогу и количеству ({amounts[2]} / {qty_val})"
         else:
+            suggested_price = None
+            suggested_reason = None
+            arithmetic_mismatch = False
             name = _clean_product_title(title.strip())
             m = re.search(r"(?:Цена(?:\s+с\s+НДС)?|Стоимость)\s*:\s*(" + MONEY + r")\s*(руб|₽|USD|EUR|RUB|\$|€)", block, re.I)
             if not m:
@@ -437,6 +464,11 @@ def parse_page(text, category, page):
                 price, cur = m[1], {"usd": "USD", "$": "USD", "eur": "EUR", "€": "EUR"}.get(m[2].lower(), "RUB")
         item_category = category or category_for(name)[0]
         row = make_item(name, block, price, cur, item_category, page, field(r"^\s*Бренд:\s*(.+)", block), field(r"^\s*Модель:\s*(.+)", block))
+        if arithmetic_mismatch:
+            row["arithmetic_mismatch"] = True
+        if suggested_price:
+            row["suggested_price"] = suggested_price
+            row["suggested_reason"] = suggested_reason
         # Parse named attributes even when the uploaded category is new.
         for parts in re.findall(r"(?im)^\s*Характеристики:\s*(.+)$", block):
             for entry in parts.split(";"):
@@ -450,9 +482,23 @@ def parse_page(text, category, page):
         qty = field(r"(?:Кол-во:\s*|количество\s+)(\d+)", block)
         total = field(r"(?:Сумма:\s*|итого\s+)(" + MONEY + r")\s*руб", block)
         if qty and total and price and number(price) * int(qty) != number(total):
-            row.update(price=None, validation_error="Сумма строки расходится с ценой и количеством")
+            row.update(price=None, arithmetic_mismatch=True, validation_error="Сумма строки расходится с ценой и количеством")
+            if int(qty) > 0:
+                unit_calc = (number(total) / int(qty)).quantize(Decimal("0.01"))
+                if unit_calc * int(qty) == number(total):
+                    row["suggested_price"] = str(unit_calc)
+                    row["suggested_reason"] = f"По сумме и количеству ({total} / {qty})"
         result.append(row)
     return result
+
+
+def _extract_items_from_text(text, path, ocr, category):
+    if not ocr and re.search(r"Цена,\s*руб\s*\|?\s*Ед\.\s*\|?\s*Наличие", text):
+        return compact_table(path, category)
+    items = []
+    for page, section in enumerate(text.split("\f"), 1):
+        items.extend(parse_page(section, category, page))
+    return items
 
 
 def parse_pdf(path, cache_dir=None):
@@ -468,7 +514,7 @@ def parse_pdf(path, cache_dir=None):
         if cache and cache.exists():
             text = cache.read_text(encoding="utf8")
         else:
-            text = _docling_extract(path, use_ocr=True)
+            text = _docling_extract(path, use_ocr=True, scale=2.0)
             if cache:
                 atomic_write(cache, text)
     else:
@@ -490,13 +536,25 @@ def parse_pdf(path, cache_dir=None):
     if date_str and validity and len(validity) <= 4 and not valid_until:
         valid_until = (date.fromisoformat(date_str) + timedelta(days=int(validity))).isoformat()
 
-    items = []
-    if doc_type == "offer":
-        if not ocr and re.search(r"Цена,\s*руб\s*\|?\s*Ед\.\s*\|?\s*Наличие", text):
-            items = compact_table(path, category)
-        else:
-            for page, section in enumerate(text.split("\f"), 1):
-                items.extend(parse_page(section, category, page))
+    items = _extract_items_from_text(text, path, ocr, category) if doc_type == "offer" else []
+
+    # Targeted second OCR pass at scale=3.0 only when arithmetic mismatch or empty extraction occurred on a scan.
+    if ocr and doc_type == "offer" and (not items or any(it.get("arithmetic_mismatch") for it in items)):
+        hi_text = _docling_extract(path, use_ocr=True, scale=3.0)
+        hi_items = _extract_items_from_text(hi_text, path, ocr, category)
+        if not items and hi_items:
+            text, items = hi_text, hi_items
+            if cache_dir:
+                atomic_write(Path(cache_dir) / "ocr" / f"{identity}.{PARSER_VERSION}.txt", text)
+        elif hi_items:
+            for idx, it in enumerate(items):
+                if not it.get("arithmetic_mismatch"):
+                    continue
+                cand = hi_items[idx] if idx < len(hi_items) else next(
+                    (h for h in hi_items if it.get("model") and h.get("model") == it.get("model")), None
+                )
+                if cand and cand.get("price") and not cand.get("arithmetic_mismatch"):
+                    items[idx] = {**cand, "rescued_by_hires": True}
     for item in items:
         cur = item["currency"]
         if cur and cur != "RUB":

@@ -15,9 +15,10 @@ if __name__=='__main__':
             password=os.environ.get('ADMIN_PASSWORD') or secrets.token_urlsafe(15)
             set_password(password)
             if not os.environ.get('ADMIN_PASSWORD'):
-                with os.fdopen(os.open(DATA/'runtime/first-login.txt',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w') as f:
-                    f.write(password+'\n')
-                print('Пароль для admin сохранён в data/runtime/first-login.txt')
+                first_login = DATA / 'runtime/first-login.txt'
+                with os.fdopen(os.open(first_login, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as f:
+                    f.write(password + '\n')
+                print(f'Пароль для admin сохранён в {first_login}')
     else:
         password=os.getenv('ADMIN_PASSWORD') or getpass.getpass('Новый пароль admin: ')
         set_password(password)

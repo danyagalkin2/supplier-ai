@@ -13,7 +13,7 @@ def initialize(parent):
     parent.mkdir(parents=True, exist_ok=True)
     path = Path(tempfile.mkdtemp(prefix='session-', dir=parent)).resolve()
     os.environ['SUPPLIER_DATA_DIR'] = str(path)
-    os.environ['SUPPLIER_DATABASE_URL'] = 'sqlite:///' + str(path / 'catalog.sqlite3')
+    os.environ['SUPPLIER_DATABASE_URL'] = 'sqlite:///' + (path / 'catalog.sqlite3').as_posix()
     (path / 'runtime').mkdir()
     current = ROOT / 'data/runtime/admin.hash'
     if current.is_file():
@@ -27,8 +27,8 @@ def initialize(parent):
 
 
 if __name__ == '__main__':
+    import uvicorn
     path = initialize(ROOT / 'data/manual')
     print(f'Пустая база и отдельный кэш: {path}', flush=True)
     print('Вход admin с текущим паролем. При первом создании пароля см. runtime/first-login.txt в каталоге сессии.', flush=True)
-    os.execv(sys.executable, [sys.executable, '-m', 'uvicorn', 'backend.app.main:app',
-                             '--host', '127.0.0.1', '--port', '8766'])
+    uvicorn.run('backend.app.main:app', host='127.0.0.1', port=8766)

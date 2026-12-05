@@ -2,7 +2,7 @@ import re
 from sqlalchemy import delete, select
 from .db import Activity, Attribute, Binding, Candidate, Category, Document, Notification, Offer, Product, Review, Supplier
 from .ingest import add, category, define, definitions, one, refresh, resolve
-from .normalization import canonical, decimal_number, infer, norm, rubles, typed
+from .normalization import canonical, decimal_number, infer, norm, rubles, stem_tokens, typed
 
 
 def _mark_read(s, *, category_id=None, attribute_id=None, nid=None):
@@ -50,10 +50,11 @@ def candidate_decision(s, cid, decision):
             attr = attr or define(s, cat, key, name, dtype, decision.unit or unit, [c.name])
         cat.schema_version += 1
         attr.aliases = list(dict.fromkeys([*(attr.aliases or []), c.name]))
-    # Apply a decision only to pending instances of the same meaning in this category.
+    # Apply a decision to all pending instances of the same attribute/stem group in this category.
+    target_stems = tuple(stem_tokens(c.name))
     related = s.scalars(select(Candidate).join(Product).filter(Product.category_id == cat.id, Candidate.status == 'pending'))
     for instance in related:
-        if norm(instance.name) != norm(c.name):
+        if norm(instance.name) != norm(c.name) and (not target_stems or tuple(stem_tokens(instance.name)) != target_stems):
             continue
         if action != 'reject':
             p = s.get(Product, instance.product_id)

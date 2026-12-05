@@ -72,13 +72,21 @@ function QueryDetail({q, index, teams}: {q: Query; index: number; teams: Team[]}
 
 export default function Quality() {
   const [report, setReport] = useState<Report | null>(null)
+  const [hasSmartphones, setHasSmartphones] = useState<boolean | null>(null)
   const [loading, setLoading] = useState(true)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
     let live = true
-    api('/api/quality').then((value: Report) => {
-      if (live && value?.comparison) setReport(value)
+    api('/api/quality').then((value: Report | {report: null; has_smartphones?: boolean}) => {
+      if (!live) return
+      if (value && 'comparison' in value) {
+        setReport(value)
+        setHasSmartphones(true)
+      } else {
+        setReport(null)
+        if (value && 'has_smartphones' in value) setHasSmartphones(Boolean(value.has_smartphones))
+      }
     }).catch((err: Error) => { if (live) setError(err.message) })
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
@@ -89,6 +97,7 @@ export default function Quality() {
     try {
       const value = await api('/api/quality', {method: 'POST'})
       setReport(value)
+      setHasSmartphones(true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось выполнить оценку')
     } finally {
@@ -105,12 +114,13 @@ export default function Quality() {
       </div>}
     </div>
     {error && <p role="alert" className="q-warning">{error}</p>}
-    {loading && <p role="status">Загрузка отчёта…</p>}
-    {!loading && !error && !report && <p>Запустите оценку, чтобы получить первый отчёт.</p>}
+    {loading && <p role="status">Загрузка…</p>}
+    {!loading && !error && !report && <p className="muted">
+      {hasSmartphones === false
+        ? 'Сначала загрузите КП со смартфонами в разделе «Документы», затем нажмите «Запустить оценку».'
+        : 'Нажмите «Запустить оценку», чтобы проверить качество поиска по загруженным КП смартфонов.'}
+    </p>}
     {report && <>
-      <section className="q-warning" aria-label="Сопоставимость выборок">
-        <strong>В архиве из 73 КП нет смартфонов. Все пять запросов Excel — о смартфонах.</strong><p>{report.note}</p>
-      </section>
       <section className="card panel q-panel">
         <header><h3>Сравнение решений</h3><span className="muted">Замер {new Date(report.generated_at).toLocaleString('ru-RU')}</span></header>
         <div className="q-scroll"><table className="table">

@@ -12,7 +12,7 @@ DATA = Path(os.environ.get('SUPPLIER_DATA_DIR') or ROOT / 'data').resolve()
 (DATA / 'runtime').mkdir(parents=True, exist_ok=True)
 load_dotenv(ROOT / '.env')
 local_config = DATA / 'runtime/database.url'
-DEFAULT_URL = local_config.read_text().strip() if local_config.exists() else f'sqlite:///{DATA}/demo.sqlite3'
+DEFAULT_URL = local_config.read_text().strip() if local_config.exists() else f'sqlite:///{(DATA / "demo.sqlite3").as_posix()}'
 URL = os.getenv('SUPPLIER_DATABASE_URL') or DEFAULT_URL
 Base = declarative_base()
 J = JSON().with_variant(JSONB(), 'postgresql')

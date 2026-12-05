@@ -1,4 +1,5 @@
 """Offline evaluation. Production search never imports labels or historical answers."""
+from contextlib import contextmanager
 import csv
 import hashlib
 import io
@@ -221,8 +222,25 @@ def save_report(report, directory):
         os.replace(tmp.name, directory / f"latest.{ext}")
 
 
+@contextmanager
+def _file_lock(lock_path):
+    with lock_path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+
 def run_benchmark():
-    import fcntl
     from sqlalchemy import create_engine, text
     from sqlalchemy.orm import Session
     from backend.app.catalog import search
@@ -230,14 +248,13 @@ def run_benchmark():
 
     directory = EVALUATION / "reports"
     directory.mkdir(exist_ok=True, parents=True)
-    with (directory / ".run.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with _file_lock(directory / ".run.lock"):
         archive, hashes = expected_corpus()
         default_db = ROOT / "data/benchmark_phones.sqlite3"
         benchmark_url = os.getenv("SUPPLIER_BENCHMARK_DATABASE_URL")
         if not benchmark_url and not default_db.exists():
             raise ValueError("Сначала запустите python -m scripts.bootstrap benchmark")
-        engine = create_engine(benchmark_url or f"sqlite:///{default_db}")
+        engine = create_engine(benchmark_url or f"sqlite:///{default_db.as_posix()}")
         try:
             with Session(engine) as session:
                 state = session.get(Dataset, 1)

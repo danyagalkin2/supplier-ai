@@ -21,7 +21,7 @@ from .db import (DATA,ROOT, Activity,Attribute,Candidate,Category,Document,Job,N
 from .files import MAX_BYTES,store_upload
 from .ingest import definitions,one,process_batch,register
 from .llm import LLMClient,LLMError
-from .normalization import infer
+from .normalization import infer,norm,stem_tokens
 from .review import acknowledge_notifications,attribute_decision,candidate_decision,category_decision,review_decision
 
 write_lock=threading.RLock()
@@ -243,7 +243,20 @@ def schema(s=Depends(session)):
         cats.append(dict(id=c.id,name=c.name,key=c.key,aliases=c.aliases,status=c.status,attributes=attrs,schema_version=c.schema_version))
     rows=s.execute(select(Candidate,Product,Category,Document,Offer).join(Product,Product.id==Candidate.product_id)
                    .join(Category,Category.id==Product.category_id).join(Document,Document.id==Candidate.document_id)
-                   .join(Offer,Offer.product_id==Product.id).where(Candidate.status=='pending'))
+                   .join(Offer,Offer.product_id==Product.id).where(Candidate.status=='pending').order_by(Candidate.id))
+    grouped_cands={}
+    for c,p,cat,d,o in rows:
+        stems=tuple(stem_tokens(c.name))
+        gkey=(cat.id,stems or (norm(c.name),))
+        entry=grouped_cands.get(gkey)
+        if not entry:
+            dtype,unit=infer(c.value)
+            grouped_cands[gkey]=dict(id=c.id,name=c.name,value=c.value,values=[c.value],count=1,category=cat.name,
+                                     document_id=d.id,evidence=o.evidence,filename=d.filename,dtype=dtype,unit=unit)
+        else:
+            entry['count']+=1
+            if c.value not in entry['values'] and len(entry['values'])<4:
+                entry['values'].append(c.value)
     notes=[]
     for n in s.scalars(select(Notification).where(Notification.status=='unread').order_by(Notification.id.desc())):
         cat=s.get(Category,n.category_id) if n.category_id else None
@@ -259,8 +272,7 @@ def schema(s=Depends(session)):
         ))
     return dict(
         categories=cats,
-        candidates=[dict(id=c.id,name=c.name,value=c.value,category=cat.name,document_id=d.id,
-                    evidence=o.evidence,filename=d.filename,dtype=infer(c.value)[0],unit=infer(c.value)[1]) for c,p,cat,d,o in rows],
+        candidates=list(grouped_cands.values()),
         notifications=notes,
     )
 
@@ -313,6 +325,8 @@ def reviews(s=Depends(session)):
         page=o.page if o else 1,name=p.name if p else None,
         price=str(o.price) if o and o.price is not None else None,currency=o.currency if o else 'RUB',
         exchange_rate=str(o.rate) if o and o.rate else None,
+        suggested_price=(o.raw or {}).get('suggested_price') if o else None,
+        suggested_reason=(o.raw or {}).get('suggested_reason') if o else None,
         supplier=sup.name if sup else ((d.details or {}).get('supplier') or None),
         supplier_known=bool(sup),suppliers=known_suppliers,
     ) for r,d,o,p,sup in rows]
@@ -325,26 +339,65 @@ def review(id:int,data:Decision,s=Depends(session)):
     return {'ok':True}
 
 
+def _quality_report_path():
+    return DATA/'runtime/quality-latest.json'
+
+
+def _has_smartphone_offers(s):
+    phone_cat_ids=[c.id for c in s.scalars(select(Category).where(Category.status=='active'))
+                   if any(stem in norm(c.name) for stem in ('смартфон','телефон'))]
+    if not phone_cat_ids:
+        return 0
+    return s.scalar(
+        select(func.count()).select_from(Offer)
+        .join(Product,Product.id==Offer.product_id)
+        .where(Product.category_id.in_(phone_cat_ids),Offer.status=='valid',Offer.price_rub.is_not(None))
+    ) or 0
+
+
 @router.get('/quality')
-def quality():
-    p=ROOT/'evaluation/reports/latest.json'
+def quality(s=Depends(session)):
+    p=_quality_report_path()
     if not p.exists():
-        raise HTTPException(404,'Запустите оценку на полном наборе')
-    return json.loads(p.read_text())
+        return {'report':None,'has_smartphones':_has_smartphone_offers(s)>0}
+    return json.loads(p.read_text(encoding='utf-8'))
 
 
 @router.post('/quality')
-def run_quality():
-    from evaluation.benchmark import run_benchmark
-    return run_benchmark()
+def run_quality(s=Depends(session)):
+    from evaluation.benchmark import evaluate
+    phone_offers=_has_smartphone_offers(s)
+    if phone_offers==0:
+        raise HTTPException(422,'В базе пока нет КП смартфонов. Сначала загрузите КП со смартфонами в разделе «Документы», затем запустите оценку.')
+    docs=s.query(Document).all()
+    corpus={
+        'file':'Текущая база документов',
+        'documents':len(docs),
+        'ocr':sum(bool((d.details or {}).get('ocr')) for d in docs),
+        'offers':phone_offers,
+    }
+    report=evaluate(lambda q:search(s,q,limit=5),corpus=corpus)
+    out=_quality_report_path()
+    out.parent.mkdir(parents=True,exist_ok=True)
+    out.write_text(json.dumps(report,ensure_ascii=False,indent=2,default=str),encoding='utf-8')
+    return report
 
 
 @router.get('/quality/export')
 def quality_export(format:Literal['json','csv','md']='csv'):
-    p=ROOT/f'evaluation/reports/latest.{format}'
+    from evaluation.benchmark import report_csv, report_md
+    p=_quality_report_path()
     if not p.exists():
         raise HTTPException(404,'Сначала запустите оценку')
-    return FileResponse(p,filename=p.name)
+    report=json.loads(p.read_text(encoding='utf-8'))
+    if format=='json':
+        return Response(json.dumps(report,ensure_ascii=False,indent=2),media_type='application/json',
+                        headers={'Content-Disposition':'attachment; filename=supplier-ai.json'})
+    if format=='md':
+        return Response(report_md(report),media_type='text/markdown; charset=utf-8',
+                        headers={'Content-Disposition':'attachment; filename=supplier-ai.md'})
+    return Response('\ufeff'+report_csv(report),media_type='text/csv; charset=utf-8',
+                    headers={'Content-Disposition':'attachment; filename=supplier-ai.csv'})
 
 
 app.include_router(router)
