@@ -1,9 +1,10 @@
 from decimal import Decimal
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
-from backend.app.db import Base, make_engine
-from backend.app.normalization import rubles, typed
-from backend.app.ingest import add,category,define,Document,Offer,Product
+from backend.app.db import Attribute, Base, Candidate, Category, Notification, make_engine
+from backend.app.normalization import canonical, rubles, typed
+from backend.app.ingest import add, category, compute_batch_majority, define, record_item, Document, Offer, Product, Supplier
 from backend.app.catalog import search
 
 def test_decimal_units_and_missing():
@@ -64,3 +65,75 @@ def test_smartphone_synonyms_and_reversed_oled_filter():
         oled=search(s,'Смартфоны топ-5 самых дорогих телефонов с OLED экраном')
         assert not oled['warnings']
         assert [r['name'] for r in oled['results']] == ['Phone C','Phone A']
+
+
+def test_actual_only_and_undated_filtering():
+    engine = make_engine('sqlite://')
+    Base.metadata.create_all(engine)
+    with Session(engine) as s:
+        cat = category(s, 'Чайники электрические', 'active')
+        for label, fname, valid_until, price in [
+            ('Expired', 'exp.pdf', '2026-11-01', 1000),
+            ('Active', 'act.pdf', '2026-12-20', 1500),
+            ('Undated', 'und.pdf', None, 1200),
+        ]:
+            doc = add(s, Document, filename=fname, path=fname, file_hash=label.ljust(64, '0'), valid_until=valid_until)
+            prod = add(s, Product, name=label, category_id=cat.id, attrs={})
+            add(s, Offer, document_id=doc.id, product_id=prod.id, line=1, status='valid', price_rub=price)
+        s.commit()
+
+        all_res = [r['name'] for r in search(s, 'Чайники', as_of='2026-12-05')['results']]
+        assert all_res == ['Expired', 'Undated', 'Active']
+        strict = [r['name'] for r in search(s, 'Чайники', actual_only=True, include_undated=False, as_of='2026-12-05')['results']]
+        assert strict == ['Active']
+        with_undated = [r['name'] for r in search(s, 'Чайники', actual_only=True, include_undated=True, as_of='2026-12-05')['results']]
+        assert with_undated == ['Undated', 'Active']
+
+
+def test_similarity_batch_majority_and_critical_conflicts():
+    engine = make_engine('sqlite://')
+    Base.metadata.create_all(engine)
+    with Session(engine) as s:
+        base_cat = category(s, 'Чайники электрические', 'active')
+        define(s, base_cat, 'power_w', 'Мощность', 'number', 'Вт', ['мощность'])
+        # Similar category maps to existing active category without creating duplicate.
+        assert category(s, 'Чайник электрический').id == base_cat.id
+        # Borderline similar category is flagged as pending/critical for manual check.
+        ambig = category(s, 'Чайники походные')
+        assert ambig.status == 'pending'
+        assert s.scalar(select(Notification).where(Notification.category_id == ambig.id, Notification.kind == 'critical')) is not None
+
+        # Clean new category auto-accepts and uses Russian transliteration instead of field_.
+        new_cat = category(s, 'Тостеры')
+        assert new_cat.status == 'active'
+        assert not canonical('Уровень шума').startswith('field_')
+
+        sup = add(s, Supplier, identity='1234567890', name='ООО Тест')
+        doc1 = add(s, Document, filename='1.pdf', path='1.pdf', file_hash='a' * 64, supplier_id=sup.id)
+        doc2 = add(s, Document, filename='2.pdf', path='2.pdf', file_hash='b' * 64, supplier_id=sup.id)
+        parsed = [
+            {'items': [{'name': 'T1', 'category': 'Тостеры', 'price': '1000', 'currency': 'RUB', 'evidence': 'x',
+                        'attributes': {'Слоты': '2', 'Автоцентрирование': 'да'}}]},
+            {'items': [{'name': 'T2', 'category': 'Тостеры', 'price': '1200', 'currency': 'RUB', 'evidence': 'y',
+                        'attributes': {'Слоты': '4'}}]},
+        ]
+        majority = compute_batch_majority(parsed)
+        assert ('тостеры', 'слоты') in majority
+        assert ('тостеры', 'автоцентрирование') not in majority
+        record_item(s, doc1, 1, parsed[0]['items'][0], majority_keys=majority)
+        record_item(s, doc2, 1, parsed[1]['items'][0], majority_keys=majority)
+
+        # Majority field ('Слоты') is auto-added quietly; rare field ('Автоцентрирование') adds notification.
+        unread_attrs = [n.attribute_id for n in s.scalars(select(Notification).where(Notification.kind == 'attribute_added'))]
+        assert len(unread_attrs) == 1
+        assert s.get(Attribute, unread_attrs[0]).name == 'Автоцентрирование'
+
+        # Critical conflict: incompatible unit for existing power_w in Чайники goes to Candidate queue.
+        doc3 = add(s, Document, filename='3.pdf', path='3.pdf', file_hash='c' * 64, supplier_id=sup.id)
+        record_item(s, doc3, 1, {
+            'name': 'Bad Kettle', 'category': 'Чайники электрические', 'price': '1000', 'currency': 'RUB', 'evidence': 'z',
+            'attributes': {'Мощность прибора': '20 бар'},
+        })
+        cand = s.scalar(select(Candidate).where(Candidate.document_id == doc3.id))
+        assert cand is not None and cand.status == 'pending'
+    engine.dispose()

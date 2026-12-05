@@ -4,12 +4,11 @@ import hashlib
 import json
 import os
 import re
-import subprocess
-import tempfile
 from decimal import Decimal
 from pathlib import Path
 
 from backend.app.llm import LLMClient, LLMError, MODEL, ROOT
+from backend.app.parsing import parse_pdf
 
 # These ranges contain only product lines, including the price column.
 CASES = (
@@ -26,7 +25,7 @@ REPORT = ROOT / "data" / "llm" / "pilot.json"
 def read_excerpt(case):
     number, begin, end, _ = case
     path, = (ROOT / "data" / "raw").glob("КП_" + number + "_*.pdf")
-    text = subprocess.check_output(["pdftotext", "-layout", str(path), "-"], timeout=20).decode()
+    text = parse_pdf(path, ROOT / "data/processed")["text"]
     start = text.index(begin)
     stop = text.index(end, start) + len(end)
     excerpt = text[start:stop].strip()

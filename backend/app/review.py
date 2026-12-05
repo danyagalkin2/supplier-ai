@@ -1,95 +1,235 @@
-from sqlalchemy import select
-from .db import Activity, Attribute, Candidate, Category, Document, Offer, Product, Review, Supplier
+import re
+from sqlalchemy import delete, select
+from .db import Activity, Attribute, Binding, Candidate, Category, Document, Notification, Offer, Product, Review, Supplier
 from .ingest import add, define, definitions, one, refresh, resolve
 from .normalization import canonical, decimal_number, infer, norm, rubles, typed
 
 
+def _mark_read(s, *, category_id=None, attribute_id=None, nid=None):
+    stmt = select(Notification).where(Notification.status == 'unread')
+    if nid is not None:
+        stmt = stmt.where(Notification.id == nid)
+    if category_id is not None:
+        stmt = stmt.where(Notification.category_id == category_id)
+    if attribute_id is not None:
+        stmt = stmt.where(Notification.attribute_id == attribute_id)
+    for n in s.scalars(stmt):
+        n.status = 'read'
+
+
 def candidate_decision(s, cid, decision):
-    c=s.get(Candidate,cid,with_for_update=True)
-    if not c or c.status!='pending':
+    c = s.get(Candidate, cid, with_for_update=True)
+    if not c or c.status != 'pending':
         raise ValueError('Кандидат уже рассмотрен или отсутствует')
-    product=s.get(Product,c.product_id)
-    cat=s.get(Category,product.category_id,with_for_update=True)
-    action=decision.action
-    if action not in ('approve','merge','reject'):
+    product = s.get(Product, c.product_id)
+    cat = s.get(Category, product.category_id, with_for_update=True)
+    action = decision.action
+    if action not in ('approve', 'merge', 'reject'):
         raise ValueError('Неизвестное решение')
-    if action!='reject':
-        if action=='merge':
-            attr=resolve(s,cat,decision.key)
+    if action != 'reject':
+        if action == 'merge':
+            attr = resolve(s, cat, decision.key)
             if not attr:
                 raise ValueError('Выберите существующую характеристику категории')
         else:
-            name=decision.name or c.name
-            dtype,unit=infer(c.value)
-            dtype=decision.dtype or dtype
-            if dtype not in ('number','integer','boolean','string','enum'):
+            name = decision.name or c.name
+            dtype, unit = infer(c.value)
+            dtype = decision.dtype or dtype
+            if dtype not in ('number', 'integer', 'boolean', 'string', 'enum'):
                 raise ValueError('Неизвестный тип')
-            key=decision.key or canonical(cat.key+' '+name)
-            if not __import__('re').fullmatch('[a-z][a-z0-9_]{0,79}',key):
+            key = decision.key or canonical(name)
+            if not re.fullmatch('[a-z][a-z0-9_]{0,79}', key):
                 raise ValueError('Ключ должен содержать латинские буквы, цифры или подчёркивание')
-            attr=resolve(s,cat,name)
-            if not attr and one(s,Attribute,key=key):
-                raise ValueError('Ключ уже занят. Выберите объединение или другой ключ.')
-            attr=attr or define(s,cat,key,name,dtype,decision.unit or unit,[c.name])
-        cat.schema_version+=1
-        attr.aliases=list(dict.fromkeys([*(attr.aliases or []),c.name]))
+            attr = resolve(s, cat, name)
+            if not attr and one(s, Attribute, key=key):
+                if decision.key:
+                    raise ValueError('Ключ уже занят. Выберите объединение или другой ключ.')
+                key = canonical(cat.key + '_' + name)
+                if one(s, Attribute, key=key):
+                    raise ValueError('Ключ уже занят. Выберите объединение или другой ключ.')
+            attr = attr or define(s, cat, key, name, dtype, decision.unit or unit, [c.name])
+        cat.schema_version += 1
+        attr.aliases = list(dict.fromkeys([*(attr.aliases or []), c.name]))
     # Apply a decision only to pending instances of the same meaning in this category.
-    related=s.scalars(select(Candidate).join(Product).filter(Product.category_id==cat.id,Candidate.status=='pending'))
+    related = s.scalars(select(Candidate).join(Product).filter(Product.category_id == cat.id, Candidate.status == 'pending'))
     for instance in related:
-        if norm(instance.name)!=norm(c.name):
+        if norm(instance.name) != norm(c.name):
             continue
-        if action!='reject':
-            p=s.get(Product,instance.product_id)
-            v=typed(instance.value,attr.dtype,attr.unit)
-            p.attrs={**p.attrs, attr.key:v}
-            p.schema_version=cat.schema_version
-            instance.resolution=attr.key
-        instance.status='rejected' if action=='reject' else 'approved'
-    add(s,Activity,message=f'{cat.name} · {c.name} · {action}',document_id=c.document_id)
+        if action != 'reject':
+            p = s.get(Product, instance.product_id)
+            v = typed(instance.value, attr.dtype, attr.unit)
+            p.attrs = {**p.attrs, attr.key: v}
+            p.schema_version = cat.schema_version
+            instance.resolution = attr.key
+        instance.status = 'rejected' if action == 'reject' else 'approved'
+    add(s, Activity, message=f'{cat.name} · {c.name} · {action}', document_id=c.document_id)
 
 
-def category_decision(s,cid,decision):
-    cat=s.get(Category,cid,with_for_update=True)
-    if not cat or cat.status!='pending' or decision.action not in ('approve','reject'):
-        raise ValueError('Проверьте статус категории')
-    if decision.name:
-        existing=one(s,Category,name=decision.name)
-        if existing and existing.id!=cat.id:
+def category_decision(s, cid, decision):
+    cat = s.get(Category, cid, with_for_update=True)
+    if not cat:
+        raise ValueError('Категория не найдена')
+    action = decision.action
+    if action in ('approve', 'reject'):
+        if cat.status != 'pending':
+            raise ValueError('Проверьте статус категории')
+        if decision.name and decision.name.strip() != cat.name:
+            new_name = decision.name.strip()
+            existing = one(s, Category, name=new_name)
+            if existing and existing.id != cat.id:
+                raise ValueError('Категория с таким названием уже есть')
+            cat.aliases = list(dict.fromkeys([*(cat.aliases or []), cat.name]))
+            cat.name = new_name
+        cat.status = 'active' if action == 'approve' else 'rejected'
+        _mark_read(s, category_id=cat.id)
+        add(s, Activity, message=f'{cat.name} · {cat.status}')
+        return
+
+    if action == 'rename':
+        new_name = (decision.name or '').strip()
+        if not new_name:
+            raise ValueError('Укажите новое название категории')
+        existing = one(s, Category, name=new_name)
+        if existing and existing.id != cat.id:
             raise ValueError('Категория с таким названием уже есть')
-        cat.aliases=list(dict.fromkeys([*(cat.aliases or []),cat.name]))
-        cat.name=decision.name
-    cat.status='active' if decision.action=='approve' else 'rejected'
-    add(s,Activity,message=f'{cat.name} · {cat.status}')
+        old_name = cat.name
+        if new_name != old_name:
+            cat.aliases = list(dict.fromkeys([*(cat.aliases or []), old_name]))
+            cat.name = new_name
+            cat.schema_version += 1
+        cat.status = 'active'
+        _mark_read(s, category_id=cat.id)
+        add(s, Activity, message=f'Категория «{old_name}» переименована в «{new_name}»')
+        return
+
+    if action == 'merge':
+        target_ref = (decision.key or decision.name or '').strip()
+        target = next(
+            (c for c in s.scalars(select(Category)) if c.id != cat.id and c.status != 'rejected'
+             and (str(c.id) == target_ref or c.key == target_ref or norm(c.name) == norm(target_ref))),
+            None,
+        )
+        if not target:
+            raise ValueError('Выберите целевую категорию для объединения')
+        for prod in s.scalars(select(Product).where(Product.category_id == cat.id)):
+            prod.category_id = target.id
+            prod.schema_version = target.schema_version
+        for binding in s.scalars(select(Binding).where(Binding.category_id == cat.id)):
+            if not s.get(Binding, (target.id, binding.attribute_id)):
+                add(s, Binding, category_id=target.id, attribute_id=binding.attribute_id, schema_version=target.schema_version)
+        s.execute(delete(Binding).where(Binding.category_id == cat.id))
+        target.aliases = list(dict.fromkeys([*(target.aliases or []), cat.name, *(cat.aliases or [])]))
+        target.status = 'active'
+        target.schema_version += 1
+        old_name = cat.name
+        cat.status = 'rejected'
+        _mark_read(s, category_id=cat.id)
+        add(s, Activity, message=f'Категория «{old_name}» объединена с «{target.name}»')
+        return
+
+    raise ValueError('Неизвестное действие для категории')
 
 
-def review_decision(s,rid,decision):
-    r=s.get(Review,rid,with_for_update=True)
-    if not r or r.status!='pending':
+def attribute_decision(s, cat_id, attr_key, decision):
+    cat = s.get(Category, cat_id, with_for_update=True)
+    if not cat:
+        raise ValueError('Категория не найдена')
+    attr = one(s, Attribute, key=attr_key)
+    if not attr or not s.get(Binding, (cat.id, attr.id)):
+        raise ValueError('Характеристика не привязана к этой категории')
+    action = decision.action
+    if action in ('rename', 'approve'):
+        new_name = (decision.name or attr.name).strip()
+        if not new_name:
+            raise ValueError('Укажите название характеристики')
+        new_dtype = decision.dtype or attr.dtype
+        if new_dtype not in ('number', 'integer', 'boolean', 'string', 'enum'):
+            raise ValueError('Неизвестный тип')
+        new_unit = decision.unit.strip() if decision.unit is not None else attr.unit
+        new_unit = new_unit or None
+        if new_name != attr.name:
+            attr.aliases = list(dict.fromkeys([*(attr.aliases or []), attr.name]))
+            attr.name = new_name
+        if new_dtype != attr.dtype or norm(new_unit) != norm(attr.unit):
+            for p in s.scalars(select(Product).where(Product.category_id == cat.id)):
+                if attr.key in (p.attrs or {}):
+                    v = typed(p.attrs[attr.key], new_dtype, new_unit)
+                    p.attrs = {**p.attrs, attr.key: v}
+            attr.dtype = new_dtype
+            attr.unit = new_unit
+        cat.schema_version += 1
+        _mark_read(s, category_id=cat.id, attribute_id=attr.id)
+        add(s, Activity, message=f'{cat.name} · характеристика «{attr.name}» обновлена')
+        return
+
+    if action == 'merge':
+        target = resolve(s, cat, decision.key or '')
+        if not target or target.id == attr.id:
+            raise ValueError('Выберите другую существующую характеристику категории')
+        for p in s.scalars(select(Product).where(Product.category_id == cat.id)):
+            if attr.key in (p.attrs or {}):
+                new_attrs = dict(p.attrs)
+                raw_val = new_attrs.pop(attr.key)
+                if target.key not in new_attrs:
+                    v = typed(raw_val, target.dtype, target.unit)
+                    if v is not None:
+                        new_attrs[target.key] = v
+                p.attrs = new_attrs
+                p.schema_version = cat.schema_version + 1
+        target.aliases = list(dict.fromkeys([*(target.aliases or []), attr.name, *(attr.aliases or [])]))
+        s.execute(delete(Binding).where(Binding.category_id == cat.id, Binding.attribute_id == attr.id))
+        cat.schema_version += 1
+        _mark_read(s, category_id=cat.id, attribute_id=attr.id)
+        add(s, Activity, message=f'{cat.name} · «{attr.name}» объединена с «{target.name}»')
+        return
+
+    if action == 'reject':
+        s.execute(delete(Binding).where(Binding.category_id == cat.id, Binding.attribute_id == attr.id))
+        for p in s.scalars(select(Product).where(Product.category_id == cat.id)):
+            if attr.key in (p.attrs or {}):
+                new_attrs = dict(p.attrs)
+                new_attrs.pop(attr.key, None)
+                p.attrs = new_attrs
+        cat.schema_version += 1
+        _mark_read(s, category_id=cat.id, attribute_id=attr.id)
+        add(s, Activity, message=f'{cat.name} · характеристика «{attr.name}» удалена')
+        return
+
+    raise ValueError('Неизвестное действие для характеристики')
+
+
+def acknowledge_notifications(s, nid=None):
+    _mark_read(s, nid=nid)
+
+
+def review_decision(s, rid, decision):
+    r = s.get(Review, rid, with_for_update=True)
+    if not r or r.status != 'pending':
         raise ValueError('Запись отсутствует или уже рассмотрена')
-    doc=s.get(Document,r.document_id)
-    o=s.get(Offer,r.offer_id) if r.offer_id else None
-    if decision.action=='reject':
-        r.status='rejected'
+    doc = s.get(Document, r.document_id)
+    o = s.get(Offer, r.offer_id) if r.offer_id else None
+    if decision.action == 'reject':
+        r.status = 'rejected'
         if o:
-            o.status='rejected'
-    elif decision.action=='approve' and o:
-        p=s.get(Product,o.product_id)
-        price=decimal_number(decision.price if decision.price is not None else o.price)
-        curr=decision.currency or o.currency
-        rate=decimal_number(decision.exchange_rate) if decision.exchange_rate is not None else o.rate
-        total=rubles(price,curr,rate)
+            o.status = 'rejected'
+    elif decision.action == 'approve' and o:
+        p = s.get(Product, o.product_id)
+        price = decimal_number(decision.price if decision.price is not None else o.price)
+        curr = decision.currency or o.currency
+        rate = decimal_number(decision.exchange_rate) if decision.exchange_rate is not None else o.rate
+        total = rubles(price, curr, rate)
         if decision.supplier and not doc.supplier_id:
-            sup=one(s,Supplier,identity=norm(decision.supplier)) or add(s,Supplier,identity=norm(decision.supplier),name=decision.supplier)
-            doc.supplier_id=sup.id
-        name=(decision.name or p.name).strip()
-        if not doc.supplier_id or not name or name=='Без названия' or not o.evidence:
+            sup = one(s, Supplier, identity=norm(decision.supplier)) or add(s, Supplier, identity=norm(decision.supplier), name=decision.supplier)
+            doc.supplier_id = sup.id
+        name = (decision.name or p.name).strip()
+        if not doc.supplier_id or not name or name == 'Без названия' or not o.evidence:
             raise ValueError('Нужны поставщик, название и исходная строка')
-        p.name=name
-        o.price,o.currency,o.rate,o.price_rub,o.status=price,curr,rate,total,'valid'
-        r.status='approved'
+        p.name = name
+        o.price, o.currency, o.rate, o.price_rub, o.status = price, curr, rate, total, 'valid'
+        r.status = 'approved'
     else:
         raise ValueError('Для документа без строк доступны повторное извлечение и отклонение')
-    r.resolution=decision.model_dump(exclude_none=True)
+    r.resolution = decision.model_dump(exclude_none=True)
     s.flush()
-    refresh(s,doc)
-    add(s,Activity,message=f'{doc.filename} · решение по проверке: {r.status}',document_id=doc.id)
+    refresh(s, doc)
+    add(s, Activity, message=f'{doc.filename} · решение по проверке: {r.status}', document_id=doc.id)

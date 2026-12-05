@@ -1,15 +1,22 @@
-"""Local extraction of text-layer and scanned Russian supplier quotations."""
+"""Local extraction of text-layer and scanned Russian supplier quotations via Docling."""
+from functools import lru_cache
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import tempfile
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-PARSER_VERSION = "poppler-mupdf-ocr-v6"
+from docling.datamodel.base_models import InputFormat
+from docling.datamodel.pipeline_options import OcrMode, PdfPipelineOptions, RapidOcrOptions
+from docling.document_converter import DocumentConverter, PdfFormatOption
+from docling_core.types.doc import ContentLayer
+from docling_core.types.doc.page import TextCellUnit
+from docling_parse.pdf_parser import DoclingPdfParser
+
+PARSER_VERSION = "docling-v1"
 MONEY = r"(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?"
 CATEGORIES = {
     "чайник": ("Чайники электрические", "kettle_l"),
@@ -20,6 +27,11 @@ CATEGORIES = {
 PRODUCT = r"(?:Чайник\b|Мультиварка\b|Микроволновая\s+печь\b|Кофемашина\b|Кофеварка\b)"
 BRANDS = ("Bialetti Bosch Braun Bork Cuckoo Daewoo DeLonghi Electrolux Gorenje Jura Kitfort Krups LG "
           "Midea Moulinex Nivona Panasonic Philips Polaris Redmond Saeco Samsung Scarlett Tefal Xiaomi Yummy").split()
+_CYR_TO_LAT = str.maketrans({
+    "А": "A", "а": "a", "В": "B", "Е": "E", "е": "e", "З": "3", "К": "K", "к": "k",
+    "М": "M", "м": "m", "Н": "H", "О": "O", "о": "o", "Р": "P", "р": "p",
+    "С": "C", "с": "c", "Т": "T", "У": "Y", "у": "y", "Х": "X", "х": "x", "і": "i", "І": "I",
+})
 
 
 def number(raw):
@@ -33,6 +45,7 @@ def field(pattern, text):
 
 def iso_date(s):
     if s:
+        s = s.strip().rstrip(".,;")
         for fmt in ("%d.%m.%Y", "%Y-%m-%d"):
             try:
                 return datetime.strptime(s, fmt).date().isoformat()
@@ -48,32 +61,82 @@ def atomic_write(path, content):
     os.replace(f.name, path)
 
 
-def pdf_text(path, mode):
-    return subprocess.run(["pdftotext", "-l", "50", mode, str(path.resolve()), "-"],
-                          capture_output=True, check=True, timeout=35).stdout.decode()
+@lru_cache(maxsize=2)
+def _converter(use_ocr: bool) -> DocumentConverter:
+    if use_ocr:
+        opts = PdfPipelineOptions(
+            do_ocr=True,
+            do_table_structure=True,
+            ocr_options=RapidOcrOptions(lang=["iso:ru"], mode=OcrMode.FULL_PAGE),
+        )
+    else:
+        opts = PdfPipelineOptions(do_ocr=False, do_table_structure=True)
+    return DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)})
 
 
-def recognize(path):
-    import pymupdf
-    with pymupdf.open(path) as doc:
-        longest = max(max(page.rect.width, page.rect.height) for page in doc)
-    # Standard A4 at 220 DPI. Keep very large accepted pages within 2600 pixels.
-    dpi = min(220, max(1, int(2600 * 72 / longest)))
-    with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["pdftoppm", "-r", str(dpi), "-png", "-gray", "-l", "10",
-                        str(path.resolve()), tmp + "/page"], check=True, capture_output=True, timeout=70)
-        return "\f".join(subprocess.run(
-            ["tesseract", str(page), "stdout", "-l", "rus+eng", "--psm", "6"],
-            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
-            capture_output=True, check=True, timeout=60).stdout.decode()
-            for page in sorted(Path(tmp).glob("page-*.png")))
+def _has_text_layer(path: Path) -> bool:
+    parser = DoclingPdfParser()
+    pdf = parser.load(str(path))
+    try:
+        chars = 0
+        for _, page in pdf.iterate_pages():
+            for cell in page.iterate_cells(unit_type=TextCellUnit.CHAR):
+                if cell.text.strip():
+                    chars += 1
+                    if chars >= 15:
+                        return True
+        return False
+    finally:
+        if hasattr(pdf, "unload"):
+            pdf.unload()
+
+
+def _clean_ocr_text(text: str) -> str:
+    text = re.sub(r"\b(?:[ОO]0[ОO0]|0[ОO][ОO0]|[ОO][ОO0]0)\b", "ООО", text)
+    text = re.sub(r"\b[иИ][Пп]\b", "ИП", text)
+    text = re.sub(r"\b[Ии][НнH]{2}\b", "ИНН", text)
+    text = re.sub(r"\bру6\.?", "руб.", text, flags=re.I)
+    text = re.sub(r"(?<=\d)\s*BT\b", " Вт", text)
+    return text
+
+
+def _markdown_to_lines(md: str) -> str:
+    out = []
+    for raw in md.splitlines():
+        line = re.sub(r"^\s*#{1,6}\s+", "", raw).replace(r"\_", "_").strip()
+        if not line:
+            continue
+        if re.fullmatch(r"\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?", line):
+            continue
+        if line.startswith("|") and line.endswith("|"):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            line = " | ".join(cells)
+        out.append(line)
+    return "\n".join(out)
+
+
+def _docling_extract(path: Path, use_ocr: bool) -> str:
+    res = _converter(use_ocr).convert(str(path))
+    doc = res.document
+    page_numbers = sorted(doc.pages.keys()) if getattr(doc, "pages", None) else [None]
+    pages = []
+    for pno in page_numbers:
+        md = doc.export_to_markdown(
+            page_no=pno,
+            included_content_layers={ContentLayer.BODY, ContentLayer.FURNITURE},
+        )
+        cleaned = _markdown_to_lines(md)
+        if use_ocr:
+            cleaned = _clean_ocr_text(cleaned)
+        pages.append(cleaned)
+    return "\f".join(pages)
 
 
 def category_for(value):
     for stem, (category, volume) in CATEGORIES.items():
-        if stem in value.lower():
+        if stem in (value or "").lower():
             return category, volume
-    return value.strip(), None
+    return (value or "").strip(), None
 
 
 def attributes(text, category):
@@ -84,13 +147,35 @@ def attributes(text, category):
         ("pressure_bar", r"(\d+(?:[.,]\d+)?)\s*(бар)\b", {}),
         ("programs", r"(\d+)\s*(программ\w*)", {}),
     ]
-    if volume:
-        patterns.append((volume, r"(\d+(?:[.,]\d+)?)\s*(мл|л)\b", {"мл": Decimal("0.001")}))
+    volume_key = volume or "volume_l"
+    patterns.append((volume_key, r"(\d+(?:[.,]\d+)?)\s*(мл|л)\b", {"мл": Decimal("0.001")}))
     for key, pattern, factors in patterns:
         match = re.search(pattern, text, re.I)
         if match:
             val = number(match[1]) * factors.get(match[2].lower(), 1)
             result[key] = int(val) if val == val.to_integral() else float(val)
+
+    # Optional Russian-named attributes extracted directly from free-form text lines.
+    optional_numeric = [
+        ("Уровень шума", r"(?:уровень\s+шума|шум)\s*[:\-]?\s*(\d+(?:[.,]\d+)?)\s*дБ\b"),
+        ("Таймер", r"таймер\w*\s*(?:на\s+)?(\d+)\s*мин\b"),
+        ("Диаметр поддона", r"диаметр\w*\s+поддона\s*(\d+)\s*мм\b"),
+        ("Уровни мощности", r"(\d+)\s+уровн\w*\s+мощност\w*"),
+    ]
+    for label, pattern in optional_numeric:
+        m = re.search(pattern, text, re.I)
+        if m:
+            val = number(m[1])
+            result.setdefault(label, int(val) if val == val.to_integral() else float(val))
+
+    if m := re.search(r"\b(механическ\w+|электронн\w+|сенсорн\w+|инверторн\w+)\s+управлени\w*", text, re.I):
+        result.setdefault("Тип управления", m[1].lower())
+    if m := re.search(r"\bкорпус\s+(?:из\s+)?(пластик/нерж\.?\s*сталь|стекло/нерж\.?\s*сталь|нерж\.?\s*сталь|нержавеющ\w+\s+сталь|пластик|стекло|металл)", text, re.I):
+        result.setdefault("Материал корпуса", m[1].strip())
+    if m := re.search(r"\b(биокерамическ\w+|керамическ\w+|антипригарн\w+)\s+покрыти\w*", text, re.I):
+        result.setdefault("Внутреннее покрытие", m[1].lower())
+    elif m := re.search(r"\bвнутреннее\s+покрытие\s+([A-Za-zА-Яа-яЁё0-9-]+)", text, re.I):
+        result.setdefault("Внутреннее покрытие", m[1].strip())
     return result
 
 
@@ -105,11 +190,24 @@ def simple_value(raw):
     return s or None
 
 
+def _match_brand(name: str):
+    direct = field(r"\b(" + "|".join(BRANDS) + r")\b", name)
+    if direct:
+        return direct
+    folded = name.translate(_CYR_TO_LAT)
+    return field(r"\b(" + "|".join(BRANDS) + r")\b", folded)
+
+
 def make_item(name, block, price, currency, category, page, brand=None, model=None):
     if not brand:
-        brand = field(r"\b(" + "|".join(BRANDS) + r")\b", name)
+        brand = _match_brand(name)
     if brand and not model:
-        model = re.split(r"\b" + re.escape(brand) + r"\b", name, flags=re.I)[-1].strip() or None
+        folded = name.translate(_CYR_TO_LAT)
+        parts = re.split(r"\b" + re.escape(brand) + r"\b", folded, flags=re.I)
+        if len(parts) > 1:
+            candidate = parts[-1].strip()
+            candidate = re.split(r"\s+(?:мощность|объ[её]м|давление|таймер|\d+\s*(?:Вт|кВт|л|мл|бар))\b", candidate, flags=re.I)[0].strip(" ,.;")
+            model = candidate or None
     return {"name": name.strip(), "brand": brand, "model": model, "category": category,
             "attributes": attributes(block, category), "price": str(number(price)) if price else None,
             "currency": currency, "exchange_rate": None, "evidence": block.strip(), "page": page,
@@ -117,28 +215,67 @@ def make_item(name, block, price, currency, category, page, brand=None, model=No
 
 
 def compact_table(path, category):
-    import pymupdf
+    parser = DoclingPdfParser()
+    pdf = parser.load(str(path))
     items = []
-    with pymupdf.open(path) as doc:
-        for page in doc:
-            lines = {}
-            for span in page.get_texttrace():
-                chars = span["chars"]
-                if chars:
-                    x, y = chars[0][2]
-                    lines.setdefault(round(y, 1), []).append((x, "".join(chr(c[0]) for c in chars)))
-            for cells in lines.values():
-                values = [value for _, value in sorted(cells)]
+    try:
+        for page_no, page in pdf.iterate_pages():
+            col_xs = sorted({round(pt.x, 1) for sh in page.shapes for pt in sh.points})
+            price_border = next((x for x in col_xs if 320 <= x <= 380), 334.5)
+            model_left = next((x for x in reversed(col_xs) if 250 <= x < price_border), 272.0)
+            spans, cur = [], []
+            for c in page.iterate_cells(unit_type=TextCellUnit.CHAR):
+                if not cur:
+                    cur = [c]
+                    continue
+                prev = cur[-1]
+                same_y = abs(c.rect.r_y0 - prev.rect.r_y0) < 2.0
+                dx = c.rect.r_x0 - prev.rect.r_x2
+                split_price = (
+                    model_left <= cur[0].rect.r_x0 < price_border
+                    and prev.rect.r_x0 < price_border <= c.rect.r_x0
+                    and c.text.isdigit()
+                )
+                if same_y and -0.5 <= dx <= 6.0 and not split_price:
+                    cur.append(c)
+                else:
+                    spans.append(cur)
+                    cur = [c]
+            if cur:
+                spans.append(cur)
+            rows = {}
+            for sp in spans:
+                y = round(sp[0].rect.r_y0, 1)
+                text = "".join(c.text for c in sp).strip()
+                if text:
+                    rows.setdefault(y, []).append((sp[0].rect.r_x0, text))
+            for y in sorted(rows, reverse=True):
+                values = [value for _, value in sorted(rows[y])]
                 if len(values) != 8 or not values[0].isdigit() or values[5] != "шт":
                     continue
                 _, name, brand, model, raw_price, _, availability, delivery = values
                 amount = raw_price if re.fullmatch(MONEY, raw_price) else None
                 item = make_item(f"{name} {brand} {model}", " | ".join(values), amount, "RUB",
-                                 category, page.number+1, brand, model)
+                                 category, page_no, brand, model)
                 days = field(r"^(\d+)\s*дн", delivery)
                 item.update(availability=availability, delivery_days=int(days) if days else None)
                 items.append(item)
+    finally:
+        if hasattr(pdf, "unload"):
+            pdf.unload()
     return items
+
+
+def _clean_product_title(raw_title: str) -> str:
+    # When Docling merges table cell specs onto the title line, trim trailing spec clauses from the display name.
+    split = re.split(
+        r"\s+(?=мощность\b|объ[её]м\b|давление\b|таймер\b|управлени\w*\b|внутреннее\s+покрытие\b|"
+        r"корпус\b|\d+\s*(?:Вт|кВт|л|мл|бар|уровн))",
+        raw_title,
+        maxsplit=1,
+        flags=re.I,
+    )
+    return split[0].strip(" ,.;|") or raw_title.strip()
 
 
 def parse_page(text, category, page):
@@ -149,15 +286,16 @@ def parse_page(text, category, page):
     for index, (i, title) in enumerate(starts):
         end = starts[index+1][0] if index+1 < len(starts) else len(lines)
         block = "\n".join(lines[i:end])
-        block = re.split(r"(?im)^\s*(?:Общая сумма|ИТОГО|Всего НДС|Поз\.\s*\d+|С уважением|Условия поставки|Директор:)", block)[0].strip()
+        block = re.split(r"(?im)^\s*(?:Общая сумма|ИТОГО|Всего НДС|Поз\.\s*\d+|С уважением|Условия поставки|Директор:|\|\s*\|\s*\|\s*\|\s*ИТОГО)", block)[0].strip()
         price = None
         cur = None
-        if re.search(r"\d[.,]\d{2}\s+\d+\s*%", title):
+        if re.search(r"\d[.,]\d{2}[\s|]+\d+\s*%", title):
             # The tax-inclusive column follows the tax amount. In OCR rows
             # verify unit price against line total and quantity where present.
             head, _, tail = title.partition("%")
-            head_price = re.search(r"\s+((?:\d{1,3} \d{3}|\d+)[.,]\d{2})\s+\d+$", head.strip())
-            name = head[:head_price.start()].strip() if head_price else title.split("%")[0].strip()
+            head_price = re.search(r"[\s|]+((?:\d{1,3} \d{3}|\d+)[.,]\d{2})[\s|]+\d+$", head.strip())
+            raw_name = head[:head_price.start()].rstrip(" |").strip() if head_price else title.split("%")[0].strip()
+            name = _clean_product_title(raw_name)
             amounts = re.findall(r"(?<!\d)(?:\d{1,3}(?: \d{3})+|\d+)[.,]\d{2}", tail)
             if len(amounts) >= 2:
                 price, cur = amounts[1], "RUB"
@@ -169,14 +307,16 @@ def parse_page(text, category, page):
                 if abs(before_tax + tax - number(price)) > Decimal("0.02"):
                     price = None
                 elif len(amounts) == 3:
-                    qty_match = re.search(re.escape(amounts[1]) + r"\s+(\d+)\.?\s+" + re.escape(amounts[2]) + r"$", tail.strip())
+                    qty_match = re.search(re.escape(amounts[1]) + r"[\s|]+(\d+)\.?[\s|]+" + re.escape(amounts[2]) + r"\s*\|?$", tail.strip())
                     if qty_match and number(price) * int(qty_match[1]) != number(amounts[2]):
                         price = None
         else:
-            name = title.strip()
+            name = _clean_product_title(title.strip())
             m = re.search(r"(?:Цена(?:\s+с\s+НДС)?|Стоимость)\s*:\s*(" + MONEY + r")\s*(руб|₽|USD|EUR|RUB|\$|€)", block, re.I)
             if not m:
                 m = re.search(r"(?m)^\s*(" + MONEY + r")\s*(₽|[РP2])\s*[×xх]", block, re.I)
+            if not m:
+                m = re.search(r"(" + MONEY + r")\s*(₽)\s*[×xх]", block, re.I)
             if m:
                 price, cur = m[1], {"usd": "USD", "$": "USD", "eur": "EUR", "€": "EUR"}.get(m[2].lower(), "RUB")
         item_category = category or category_for(name)[0]
@@ -205,30 +345,36 @@ def parse_pdf(path, cache_dir=None):
     saved = Path(cache_dir) / "parsed" / f"{identity}.{PARSER_VERSION}.json" if cache_dir else None
     if saved and saved.exists():
         return json.loads(saved.read_text(encoding="utf8"))
-    text = pdf_text(path, "-layout")
-    ocr = not text.strip()
+
+    ocr = not _has_text_layer(path)
     if ocr:
-        cache = Path(cache_dir) / "ocr" / (identity + ".txt") if cache_dir else None
+        cache = Path(cache_dir) / "ocr" / f"{identity}.{PARSER_VERSION}.txt" if cache_dir else None
         if cache and cache.exists():
             text = cache.read_text(encoding="utf8")
         else:
-            text = recognize(path)
+            text = _docling_extract(path, use_ocr=True)
             if cache:
                 atomic_write(cache, text)
+    else:
+        text = _docling_extract(path, use_ocr=False)
+
     is_offer = re.search(r"предложени[еяй]|поставщик\s*:", text, re.I)
     doc_type = "offer" if is_offer else ("other" if re.search("инструкция|руководство по", text, re.I) else "unknown")
-    declared = field(r"(?:Категория|Предмет)\s*:\s*([^\n(]+)", text)
-    category = category_for(declared)[0] if declared else next((v[0] for k,v in CATEGORIES.items() if k in text.lower()), None)
-    supplier = field(r"Поставщик:\s*([^|\n]+)", text) or field(r"^\s*((?:ООО|ИП)\s+[^|\n]+)", text)
-    inn = field(r"ИНН\s*:?\s*(\d{12}|\d{10})\b", text) or field(r"^\s*(\d{12}|\d{10})\s*[·:]", text)
+    declared = field(r"(?:Категория|Предмет)\s*:\s*([^\n(|]+)", text)
+    category = category_for(declared)[0] if declared else next((v[0] for k, v in CATEGORIES.items() if k in text.lower()), None)
+    supplier = field(r"Поставщик:\s*\|?\s*([^|\n]+)", text) or field(r"^\s*((?:ООО|ИП)\s+[^|\n]+)", text)
+    inn = field(r"ИНН\s*:?\s*\|?\s*(\d{12}|\d{10})\b", text) or field(r"^\s*(\d{12}|\d{10})\s*[·:|]", text)
     date_str = iso_date(field(r"(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})", text))
-    valid_until = iso_date(field(r"Действительно до:\s*(\S+)", text))
-    validity = field(r"(?:действительно|действия предложения:)\s+(\d+)\s+(?:календарных\s+)?дн", text)
+    valid_until = iso_date(
+        field(r"(?:Действительно\s+до|Срок\s+действия[^:\n]*:\s*до)\s*:?\s*(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})", text)
+    )
+    validity = field(r"(?:действительно|действует|действия предложения:?)\s*(?:в\s+течение\s+)?(\d{1,4})\s+(?:календарн\w+\s+|рабоч\w+\s+)?дн", text)
     if date_str and validity and len(validity) <= 4 and not valid_until:
         valid_until = (date.fromisoformat(date_str) + timedelta(days=int(validity))).isoformat()
+
     items = []
     if doc_type == "offer":
-        if not ocr and re.search(r"Цена, руб\s+Ед\.\s+Наличие", text):
+        if not ocr and re.search(r"Цена,\s*руб\s*\|?\s*Ед\.\s*\|?\s*Наличие", text):
             items = compact_table(path, category)
         else:
             for page, section in enumerate(text.split("\f"), 1):

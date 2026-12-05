@@ -4,6 +4,8 @@ import zipfile
 
 import pytest
 
+from backend.app.files import check_pdf
+from backend.app.normalization import canonical
 from backend.app.parsing import parse_page, parse_pdf
 from scripts.prepare_data import extract_archive
 
@@ -40,3 +42,12 @@ def test_archive_rejects_parent_path_before_extracting(tmp_path):
     with pytest.raises(ValueError, match="путь"):
         extract_archive(path, tmp_path/"work")
     assert not (tmp_path/"outside.pdf").exists()
+
+
+def test_docling_check_pdf_rejects_corrupt_and_canonical_uses_russian_translit(tmp_path):
+    bad = tmp_path / "corrupt.pdf"
+    bad.write_bytes(b"%PDF-corrupt")
+    with pytest.raises(ValueError, match="PDF"):
+        check_pdf(bad)
+    assert canonical("Уровень шума") == "uroven_shuma"
+    assert not canonical("Ширина скашивания").startswith("field_")

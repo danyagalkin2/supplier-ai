@@ -2,9 +2,9 @@
 import argparse
 import hashlib
 import json
-import subprocess
 from decimal import Decimal
 from backend.app.llm import LLMClient, MODEL, ROOT, nano
+from backend.app.parsing import parse_pdf
 from scripts.llm_pilot import CASES, read_excerpt, verified_prices
 
 QWEN = 'qwen/qwen3.5-397b-a17b'
@@ -37,7 +37,7 @@ def samples():
         yield case[0], *read_excerpt(case), case[3]
     for name, reference in TABLES.items():
         path = ROOT/'data/raw'/(name+'.pdf')
-        raw = subprocess.check_output(['pdftotext','-raw',str(path),'-']).decode()
+        raw = parse_pdf(path, ROOT/'data/processed')['text']
         text = raw[raw.index('Категория:'):raw.index('Условия:')].strip()
         yield name, hashlib.sha256(path.read_bytes()).hexdigest(), text, reference
 

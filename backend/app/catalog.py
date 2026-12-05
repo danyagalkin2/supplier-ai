@@ -3,13 +3,9 @@ import time
 from datetime import date
 from sqlalchemy import select
 from .db import Attribute, Category, Document, Offer, Product, Supplier
-from .ingest import definitions
+from .ingest import CATEGORY_STEMS, definitions
 from .normalization import norm, typed
 
-CATEGORY_STEMS = {'чайник':'Чайники электрические', 'мультиварк':'Мультиварки',
-                  'кофемашин':'Кофемашины и кофеварки','кофеварк':'Кофемашины и кофеварки',
-                  'микроволнов':'Микроволновые печи', 'свч':'Микроволновые печи',
-                  'телефон':'Смартфоны', 'смартфон':'Смартфоны'}
 OPS = {'строго больше':'gt','строго меньше':'lt','не ниже':'gte','не выше':'lte','не дороже':'lte',
        'не превышающей':'lte','не превышающая':'lte','не превышающую':'lte',
        'не дешевле':'gte','не меньше':'gte','не больше':'lte','не менее':'gte','не более':'lte',
@@ -17,8 +13,15 @@ OPS = {'строго больше':'gt','строго меньше':'lt','не �
        'более':'gt','менее':'lt','дороже':'gt','дешевле':'lt','от':'gte','до':'lte',
        '>=':'gte','<=':'lte','>':'gt','<':'lt','=':'eq'}
 NUMBER = r'\d+(?:[ \u00a0]\d{3})*(?:[.,]\d+)?'
-UNIT = r'м(?:а/ч|ач)|мп|месяц(?:ев|а)?|мес\.?|квт|вт|мл|л|бар|дб|мм|см|гб|gb|тб|tb|рублей|рубля|рубли|руб\.?|₽|в'
+UNIT = r'м(?:а/ч|ач)|мп|месяц(?:ев|а)?|мес\.?|мин\.?|квт|вт|мл|л|бар|дб|мм|см|гб|gb|тб|tb|рублей|рубля|рубли|руб\.?|₽|в'
 NOISE = r'найди|найти|покажи|показать|подбери|подобрать|напиши|мне|нужн\w*|пожалуйста|пять|самых|самые|самый|дорог\w*|подешевле|дешев\w*|наиболее|экран\w*|объем\w*|объём\w*|представленн\w*|поставщик\w*|предложения|предложений|товары|товаров|топ\s*[-–]?\s*5|с|и|по|за|на|у|из|в|от|которых|электрическ\w*|печ\w*'
+
+
+def attribute_labels_map(s):
+    labels = {}
+    for a in s.scalars(select(Attribute)):
+        labels[a.key] = f'{a.name}, {a.unit}' if a.unit else a.name
+    return labels
 
 
 def interpret(s, query):
@@ -117,20 +120,30 @@ def offers_stmt():
         Supplier,Supplier.id==Document.supplier_id)
 
 
-def serialize(row):
+def serialize(row, attr_labels=None, as_of=None):
     o,p,c,d,sup=row
+    today = as_of or date.today().isoformat()
+    expired = bool(d.valid_until and d.valid_until < today)
+    validity_status = 'expired' if expired else ('active' if d.valid_until else 'unknown')
+    labels = {k: attr_labels[k] for k in (p.attrs or {}) if attr_labels and k in attr_labels}
     return dict(id=o.id,product_id=p.id,name=p.name,brand=p.brand,model=p.model,category=c.name,
-                attributes=p.attrs,price_rub=str(o.price_rub) if o.price_rub is not None else None,
+                attributes=p.attrs,attribute_labels=labels,price_rub=str(o.price_rub) if o.price_rub is not None else None,
                 price=str(o.price) if o.price is not None else None,currency=o.currency,
                 exchange_rate=str(o.rate) if o.rate is not None else None,unit=o.unit,
                 supplier=sup.name if sup else None,document_id=d.id,filename=d.filename,
-                date=d.date,valid_until=d.valid_until,expired=bool(d.valid_until and d.valid_until < date.today().isoformat()),
+                date=d.date,valid_until=d.valid_until,expired=expired,validity_status=validity_status,
                 availability=o.available,delivery_days=o.delivery_days,evidence=o.evidence,page=o.page,line=o.line,status=o.status)
 
 
-def run_filters(s, cat, conditions, limit=5, descending=False):
+def run_filters(s, cat, conditions, limit=5, descending=False, *, actual_only=False, include_undated=False, as_of=None):
     registry={a.key:a for a in definitions(s,cat)}
+    today = as_of or date.today().isoformat()
     stmt=offers_stmt().where(Category.id==cat.id,Category.status=='active',Offer.status=='valid',Offer.price_rub.is_not(None))
+    if actual_only:
+        if include_undated:
+            stmt = stmt.where(Document.valid_until.is_(None) | (Document.valid_until >= today))
+        else:
+            stmt = stmt.where(Document.valid_until.is_not(None), Document.valid_until >= today)
     for f in conditions:
         key,op,value=f['attribute'],f['operator'],f['value']
         if key=='price_rub':
@@ -166,13 +179,20 @@ def run_filters(s, cat, conditions, limit=5, descending=False):
     order=Offer.price_rub.desc() if descending else Offer.price_rub.asc()
     # If prices tie, prefer the newer quotation; then keep a stable filename/line order.
     tie_break=(Document.date.desc().nullslast(),Document.filename,Offer.line)
-    return [serialize(r) for r in s.execute(stmt.order_by(order,*tie_break).limit(min(5,max(1,limit))))]
+    attr_labels = attribute_labels_map(s)
+    return [serialize(r, attr_labels=attr_labels, as_of=today)
+            for r in s.execute(stmt.order_by(order,*tie_break).limit(min(5,max(1,limit))))]
 
 
-def search(session, query: str, limit=5):
+def search(session, query: str, limit=5, *, actual_only=False, include_undated=False, as_of=None):
     start=time.perf_counter()
+    today = as_of or date.today().isoformat()
     cat,filters,warnings=interpret(session,query)
     descending=bool(re.search(r'\b(?:сам(?:ых|ые|ый)\s+)?дорог\w*\b|\bдороже\s+всего\b|\bнаиболее\s+дорог\w*\b',norm(query)))
-    results=run_filters(session,cat,filters,limit,descending) if cat and not warnings else []
+    results=run_filters(
+        session,cat,filters,limit,descending,
+        actual_only=actual_only,include_undated=include_undated,as_of=today,
+    ) if cat and not warnings else []
     return dict(category=cat.name if cat else None,filters=filters,warnings=warnings,results=results,
+                as_of=today,actual_only=actual_only,include_undated=include_undated,
                 seconds=round(time.perf_counter()-start,5))

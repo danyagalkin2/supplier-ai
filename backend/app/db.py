@@ -151,6 +151,17 @@ class Activity(Row, Base):
     document_id = Column(ForeignKey('documents.id'))
 
 
+class Notification(Row, Base):
+    __tablename__ = 'notifications'
+    kind = Column(String, nullable=False)
+    message = Column(String, nullable=False)
+    category_id = Column(ForeignKey('categories.id'))
+    attribute_id = Column(ForeignKey('attribute_definitions.id'))
+    document_id = Column(ForeignKey('documents.id'))
+    status = Column(String, default='unread', nullable=False)
+    details = Column(J, default=dict)
+
+
 class Dataset(Base):
     __tablename__ = 'dataset_state'
     id = Column(Integer, primary_key=True)

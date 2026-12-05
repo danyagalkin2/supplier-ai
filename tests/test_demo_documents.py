@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from backend.app import ingest
 from backend.app.catalog import search
-from backend.app.db import Base, Candidate, Document, Offer, Product, Review
-from backend.app.review import candidate_decision, category_decision, review_decision
+from backend.app.db import Attribute, Base, Candidate, Category, Document, Notification, Offer, Product, Review
+from backend.app.review import attribute_decision, category_decision, review_decision
 
 FILES = Path(__file__).resolve().parents[1] / "demo/synthetic_documents"
 
@@ -46,32 +46,51 @@ def test_synthetic_presentation_pdf_workflow(tmp_path, monkeypatch):
         assert session.query(Offer).filter_by(document_id=docs["A"]).count() == 2
         assert session.get(Document, docs["G"]).kind == "other"
         assert session.query(Offer).filter_by(document_id=docs["G"]).count() == 0
-        noise = session.scalar(select(Candidate).where(Candidate.document_id == docs["B"]))
-        assert noise.value == "45 дБ"
+
+        # New non-critical attribute from B-attribute.pdf is auto-accepted with Russian name and notification.
+        assert not session.scalar(select(Candidate).where(Candidate.document_id == docs["B"]))
+        noise_note = session.scalar(select(Notification).where(Notification.document_id == docs["B"], Notification.kind == "attribute_added"))
+        assert noise_note is not None
+        noise_attr = session.get(Attribute, noise_note.attribute_id)
+        assert noise_attr.name == "Уровень шума"
+        assert noise_attr.unit == "дБ"
+        assert not noise_attr.key.startswith("field_")
         query = "Чайники электрические, уровень шума не выше 45 дБ"
-        assert not search(session, query)["results"]
-        candidate_decision(session, noise.id, Decision(key="noise_db"))
-        session.commit()
-        assert search(session, query)["results"][0]["model"] == "Quiet-45"
+        res_b = search(session, query)["results"]
+        assert res_b[0]["model"] == "Quiet-45"
+        assert res_b[0]["attribute_labels"][noise_attr.key] == "Уровень шума, дБ"
 
         cooker = search(session, "Мультиварки, объем чаши 6 л, мощность 800 Вт")
         assert [r["model"] for r in cooker["results"]] == ["Cup-6"]
         assert not session.scalar(select(Candidate).where(Candidate.document_id == docs["C"]))
 
-        width = session.scalar(select(Candidate).where(Candidate.document_id == docs["D"]))
-        cat_id = session.get(Product, width.product_id).category_id
-        assert not search(session, "Роботизированные газонокосилки")["results"]
-        category_decision(session, cat_id, Decision())
-        candidate_decision(session, width.id, Decision(key="width_cm"))
-        session.commit()
+        # New category and attribute from D-category.pdf are auto-accepted and editable via notifications.
+        assert not session.scalar(select(Candidate).where(Candidate.document_id == docs["D"]))
+        cat_note = session.scalar(select(Notification).where(Notification.document_id == docs["D"], Notification.kind == "category_added"))
+        assert cat_note is not None
+        mower_cat = session.get(Category, cat_note.category_id)
+        assert mower_cat.status == "active"
         mower = search(session, "Роботизированные газонокосилки, ширина скашивания 40 см")
         assert [r["model"] for r in mower["results"]] == ["R-40"]
+
+        # User can rename auto-accepted category or edit attribute afterward.
+        category_decision(session, mower_cat.id, Decision(action="rename", name="Газонокосилки-роботы"))
+        session.commit()
+        assert search(session, "Газонокосилки-роботы, ширина скашивания 40 см")["results"][0]["model"] == "R-40"
+
         foreign = search(session, "Чайники, цена 14250 рублей")["results"][0]
         assert foreign["currency"] == "USD" and foreign["price_rub"] == "14250.00"
 
+        # Critical missing price still goes to manual Review queue.
         review = session.scalar(select(Review).where(Review.document_id == docs["F"]))
         assert not search(session, "Чайники, цена 3100 рублей")["results"]
         review_decision(session, review.id, Decision(price="3100", currency="RUB"))
         session.commit()
         assert search(session, "Чайники, цена 3100 рублей")["results"][0]["model"] == "K-Plus"
+
+        # Attribute edit works on active category.
+        attribute_decision(session, mower_cat.id, next(iter(mower["results"][0]["attributes"])),
+                           Decision(action="rename", name="Ширина захвата", dtype="number", unit="см"))
+        session.commit()
+        assert search(session, "Газонокосилки-роботы, ширина захвата 40 см")["results"][0]["model"] == "R-40"
     engine.dispose()

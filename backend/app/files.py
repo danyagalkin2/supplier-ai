@@ -3,7 +3,8 @@ import os
 import tempfile
 from pathlib import Path
 from zipfile import BadZipFile
-import pymupdf
+from docling_parse.pdf_errors import PdfLoadError
+from docling_parse.pdf_parser import DoclingPdfParser
 from .db import DATA
 from scripts.prepare_data import extract_archive
 
@@ -11,15 +12,21 @@ MAX_BYTES=32*1024*1024
 
 
 def check_pdf(path):
+    parser=DoclingPdfParser()
+    pdf=None
     try:
-        with pymupdf.open(path) as pdf:
-            if not pdf.is_pdf or pdf.needs_pass or not 1<=pdf.page_count<=10:
-                raise ValueError('Ожидается PDF без пароля, до 10 страниц')
-            for page in pdf:
-                if max(page.rect.width,page.rect.height)>5000:
-                    raise ValueError('Слишком большая страница PDF')
-    except RuntimeError as exc:
-        raise ValueError('Не удалось открыть PDF') from exc
+        pdf=parser.load(str(path))
+        count=pdf.number_of_pages()
+        if not 1<=count<=10:
+            raise ValueError('Ожидается PDF без пароля, до 10 страниц')
+        for _,page in pdf.iterate_pages():
+            if max(page.dimension.width,page.dimension.height)>5000:
+                raise ValueError('Слишком большая страница PDF')
+    except (PdfLoadError,RuntimeError) as exc:
+        raise ValueError('Ожидается корректный PDF без пароля') from exc
+    finally:
+        if pdf is not None and hasattr(pdf,'unload'):
+            pdf.unload()
 
 
 def store_upload(filename, body):

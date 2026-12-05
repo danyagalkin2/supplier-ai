@@ -12,12 +12,19 @@ type Item = {
   currency?: string; status?: string; evidence?: string; page?: number; model?: string;
 };
 type Attribute = { key: string; name: string; dtype: string; unit?: string; aliases?: string[] };
-type Category = { id: number; name: string; status: string; attributes: Attribute[] };
+type Category = { id: number; name: string; key?: string; aliases?: string[]; status: string; attributes: Attribute[] };
 type Candidate = {
   id: number; name: string; value: unknown; category: string; filename: string;
   document_id: number; evidence?: string; unit?: string; dtype?: string;
 };
-type SchemaData = { categories: Category[]; candidates: Candidate[] };
+type NotificationRow = {
+  id: number; kind: string; message: string; status: string;
+  category_id?: number | null; category_name?: string | null;
+  attribute_id?: number | null; attribute_key?: string | null;
+  attribute_name?: string | null; attribute_dtype?: string | null; attribute_unit?: string | null;
+  document_id?: number | null; filename?: string | null; details?: Record<string, unknown>;
+};
+type SchemaData = { categories: Category[]; candidates: Candidate[]; notifications?: NotificationRow[] };
 type Review = { id: number; document_id: number; offer_id?: number; filename: string; reason: string;
   evidence?: string; page?: number; name?: string; price?: string; currency?: string;
   exchange_rate?: string; supplier?: string };
@@ -164,34 +171,140 @@ function CandidateForm({c,categories,save,busy}:{c:Candidate;categories:Category
   </article>;
 }
 
+function NotificationCard({n,categories,save,busy}:{n:NotificationRow;categories:Category[];save:(url:string,d:unknown)=>Promise<void>;busy:boolean}){
+  const cat = categories.find(c=>c.id===n.category_id);
+  const [catName,setCatName] = useState(n.category_name||cat?.name||'');
+  const [mergeCat,setMergeCat] = useState('');
+  const [attrName,setAttrName] = useState(n.attribute_name||'');
+  const [attrDtype,setAttrDtype] = useState(n.attribute_dtype||'string');
+  const [attrUnit,setAttrUnit] = useState(n.attribute_unit||'');
+  const [mergeAttr,setMergeAttr] = useState('');
+  const isCat = n.kind==='category_added' || (n.kind==='critical' && !n.attribute_key);
+  const otherCats = categories.filter(c=>c.id!==n.category_id && c.status==='active');
+  const otherAttrs = (cat?.attributes||[]).filter(a=>a.key!==n.attribute_key);
+  return <article className="op-proposal">
+    <div className="op-listhead">
+      <h4>{n.message}</h4>
+      <span className={'op-tag '+(n.kind==='critical'?'op-tag-warn':'op-tag-new')}>{n.kind==='critical'?'Требует проверки':'Автодобавлено'}</span>
+    </div>
+    <p>{n.filename ? <>Источник: {n.filename}{n.document_id && <> · <PdfLink id={n.document_id}/></>}</> : 'Проверьте название и при необходимости исправьте'}</p>
+    {isCat && n.category_id && <>
+      <div className="op-inline">
+        <input aria-label="Название категории" value={catName} onChange={e=>setCatName(e.target.value)} placeholder="Название категории"/>
+        <button className="btn" disabled={busy||!catName.trim()} onClick={()=>void save('/api/categories/'+n.category_id,{action:'rename',name:catName.trim()})}>Переименовать</button>
+        <button className="btn primary" disabled={busy} onClick={()=>void save('/api/notifications/'+n.id+'/ack',{})}>Подтвердить</button>
+      </div>
+      {otherCats.length>0 && <div className="op-merge">
+        <select aria-label="Объединить с категорией" value={mergeCat} onChange={e=>setMergeCat(e.target.value)}>
+          <option value="">Объединить с существующей категорией…</option>
+          {otherCats.map(c=><option key={c.id} value={String(c.id)}>{c.name}</option>)}
+        </select>
+        <button className="btn" disabled={busy||!mergeCat} onClick={()=>void save('/api/categories/'+n.category_id,{action:'merge',key:mergeCat})}>Объединить</button>
+      </div>}
+    </>}
+    {!isCat && n.category_id && n.attribute_key && <>
+      <div className="op-fields">
+        <label>Название<input value={attrName} onChange={e=>setAttrName(e.target.value)}/></label>
+        <label>Тип<select value={attrDtype} onChange={e=>setAttrDtype(e.target.value)}>{Object.entries(types).map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>
+        <label>Единица<input value={attrUnit} placeholder="Например, дБ" onChange={e=>setAttrUnit(e.target.value)}/></label>
+      </div>
+      <div className="op-actions">
+        <button className="btn" disabled={busy||!attrName.trim()} onClick={()=>void save('/api/categories/'+n.category_id+'/attributes/'+n.attribute_key,{action:'rename',name:attrName.trim(),dtype:attrDtype,unit:attrUnit.trim()})}>Сохранить правки</button>
+        <button className="btn primary" disabled={busy} onClick={()=>void save('/api/notifications/'+n.id+'/ack',{})}>Подтвердить</button>
+        <button className="btn" disabled={busy} onClick={()=>void save('/api/categories/'+n.category_id+'/attributes/'+n.attribute_key,{action:'reject'})}>Удалить</button>
+      </div>
+      {otherAttrs.length>0 && <div className="op-merge">
+        <select aria-label="Объединить с характеристикой" value={mergeAttr} onChange={e=>setMergeAttr(e.target.value)}>
+          <option value="">Объединить с существующей характеристикой…</option>
+          {otherAttrs.map(a=><option key={a.key} value={a.key}>{a.name}</option>)}
+        </select>
+        <button className="btn" disabled={busy||!mergeAttr} onClick={()=>void save('/api/categories/'+n.category_id+'/attributes/'+n.attribute_key,{action:'merge',key:mergeAttr})}>Объединить</button>
+      </div>}
+    </>}
+    {!n.category_id && <div className="op-actions"><button className="btn primary" disabled={busy} onClick={()=>void save('/api/notifications/'+n.id+'/ack',{})}>Подтвердить</button></div>}
+  </article>;
+}
+
+function PendingCategoryCard({c,categories,save,busy}:{c:Category;categories:Category[];save:(url:string,d:unknown)=>Promise<void>;busy:boolean}){
+  const [name,setName]=useState(c.name),[mergeTo,setMergeTo]=useState('');
+  const targets=categories.filter(x=>x.id!==c.id&&x.status==='active');
+  return <article className="op-proposal">
+    <div className="op-listhead"><h4>{c.name}</h4><span className="op-tag op-tag-warn">Требует проверки</span></div>
+    <div className="op-inline"><input aria-label="Название категории" value={name} onChange={e=>setName(e.target.value)}/>
+      <button className="btn primary" disabled={busy||!name.trim()} onClick={()=>void save('/api/categories/'+c.id,{action:'approve',name:name.trim()})}>Утвердить</button>
+      <button className="btn" disabled={busy} onClick={()=>void save('/api/categories/'+c.id,{action:'reject'})}>Отклонить</button></div>
+    {targets.length>0&&<div className="op-merge"><select aria-label="Объединить с категорией" value={mergeTo} onChange={e=>setMergeTo(e.target.value)}>
+      <option value="">Объединить с существующей категорией…</option>{targets.map(t=><option key={t.id} value={String(t.id)}>{t.name}</option>)}</select>
+      <button className="btn" disabled={busy||!mergeTo} onClick={()=>void save('/api/categories/'+c.id,{action:'merge',key:mergeTo})}>Объединить</button></div>}
+  </article>;
+}
+
 export function Schema(){
   const {data,error,reload}=useResource<SchemaData>('/api/schema');
   const [tab,setTab]=useState('registry'),[selected,setSelected]=useState<number|null>(null),[q,setQ]=useState('');
   const [failure,setFailure]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
-  async function save(url:string,d:unknown){setFailure('');setNotice('');setBusy(true);try{await api(url,post(d));await reload();setNotice('Решение сохранено');}
+  const [editingCat,setEditingCat]=useState(false),[catName,setCatName]=useState(''),[mergeCat,setMergeCat]=useState('');
+  const [editingAttr,setEditingAttr]=useState<Attribute|null>(null),[attrForm,setAttrForm]=useState({name:'',dtype:'string',unit:'',mergeTo:''});
+  async function save(url:string,d:unknown){setFailure('');setNotice('');setBusy(true);try{await api(url,post(d));await reload();setNotice('Решение сохранено');setEditingCat(false);setEditingAttr(null);}
     catch(e){setFailure(errorText(e));}finally{setBusy(false);}}
-  const cats=data?.categories||[], pending=cats.filter(c=>c.status==='pending'), candidates=data?.candidates||[];
+  const cats=data?.categories||[], pending=cats.filter(c=>c.status==='pending'), candidates=data?.candidates||[], notifications=data?.notifications||[];
   const visible=cats.filter(c=>c.name.toLocaleLowerCase().includes(q.toLocaleLowerCase()));
   const cat=visible.find(c=>c.id===selected)||visible[0];
+  useEffect(()=>{if(cat){setCatName(cat.name);setMergeCat('');setEditingCat(false);setEditingAttr(null);}},[cat?.id,cat?.name]);
+  const unreadCat=notifications.some(n=>n.category_id===cat?.id);
+  const inboxCount=notifications.length+pending.length+candidates.length;
   return <div className="op-workspace"><div className="op-tabs">
     <button className={tab==='registry'?'selected':''} onClick={()=>setTab('registry')}>Реестр категорий</button>
-    <button className={tab==='inbox'?'selected':''} onClick={()=>setTab('inbox')}>Согласование <span className="op-count">{pending.length+candidates.length}</span></button></div>
+    <button className={tab==='inbox'?'selected':''} onClick={()=>setTab('inbox')}>Уведомления и проверка <span className="op-count">{inboxCount}</span></button></div>
     <Notice error>{error||failure}</Notice><Notice>{notice}</Notice>
     {tab==='registry'?<div className="op-split"><section className="panel op-list">
       <div className="op-controls"><Filter value={q} onChange={setQ} placeholder="Найти категорию"/></div>
       <div className="op-scroll">{visible.map(c=><button key={c.id} className={'op-listrow '+(c.id===cat?.id?'current':'')} onClick={()=>setSelected(c.id)}>
         <Layers size={18}/><span><b>{c.name}</b><small>Характеристик · {c.attributes?.length??0}</small></span><ChevronRight size={15}/></button>)}
         {!visible.length&&<Empty>{data?'Категории не найдены':'Загрузка реестра…'}</Empty>}</div></section>
-      <section className="panel op-detail">{cat?<><div className="op-listhead"><h3>{cat.name}</h3><Status value={cat.status}/></div>
-      <div className="op-tablewrap"><table><thead><tr><th>Характеристика</th><th>Тип</th><th>Ед.</th></tr></thead><tbody>
-      {cat.attributes?.map(a=><tr key={a.key}><td><b>{a.name}</b><small>{a.key}</small>{!!a.aliases?.length&&<small>{a.aliases.join(', ')}</small>}</td><td>{types[a.dtype]||a.dtype}</td><td>{a.unit||'—'}</td></tr>)}</tbody></table></div>
+      <section className="panel op-detail">{cat?<><div className="op-listhead"><h3>{cat.name}</h3>
+        <div className="row">{unreadCat&&<span className="op-tag op-tag-new">Новое</span>}<Status value={cat.status}/>
+        <button type="button" className="op-textbtn" onClick={()=>{setCatName(cat.name);setEditingCat(!editingCat);}}>Изменить</button></div></div>
+      {editingCat&&<div className="op-proposal">
+        <div className="op-inline"><input aria-label="Название категории" value={catName} onChange={e=>setCatName(e.target.value)}/>
+          <button className="btn primary" disabled={busy||!catName.trim()} onClick={()=>void save('/api/categories/'+cat.id,{action:'rename',name:catName.trim()})}>Сохранить название</button></div>
+        {cats.filter(x=>x.id!==cat.id&&x.status==='active').length>0&&<div className="op-merge">
+          <select aria-label="Объединить с категорией" value={mergeCat} onChange={e=>setMergeCat(e.target.value)}>
+            <option value="">Объединить с другой категорией…</option>
+            {cats.filter(x=>x.id!==cat.id&&x.status==='active').map(x=><option key={x.id} value={String(x.id)}>{x.name}</option>)}
+          </select>
+          <button className="btn" disabled={busy||!mergeCat} onClick={()=>void save('/api/categories/'+cat.id,{action:'merge',key:mergeCat})}>Объединить</button>
+        </div>}
+      </div>}
+      {editingAttr&&<div className="op-proposal">
+        <div className="op-listhead"><h4>Редактирование «{editingAttr.name}»</h4><button type="button" className="op-textbtn" onClick={()=>setEditingAttr(null)}>Отмена</button></div>
+        <div className="op-fields">
+          <label>Название<input value={attrForm.name} onChange={e=>setAttrForm({...attrForm,name:e.target.value})}/></label>
+          <label>Тип<select value={attrForm.dtype} onChange={e=>setAttrForm({...attrForm,dtype:e.target.value})}>{Object.entries(types).map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>
+          <label>Единица<input value={attrForm.unit} onChange={e=>setAttrForm({...attrForm,unit:e.target.value})}/></label>
+        </div>
+        <div className="op-actions">
+          <button className="btn primary" disabled={busy||!attrForm.name.trim()} onClick={()=>void save('/api/categories/'+cat.id+'/attributes/'+editingAttr.key,{action:'rename',name:attrForm.name.trim(),dtype:attrForm.dtype,unit:attrForm.unit.trim()})}>Сохранить</button>
+          <button className="btn" disabled={busy} onClick={()=>void save('/api/categories/'+cat.id+'/attributes/'+editingAttr.key,{action:'reject'})}>Убрать из категории</button>
+        </div>
+        {cat.attributes.filter(a=>a.key!==editingAttr.key).length>0&&<div className="op-merge">
+          <select aria-label="Объединить с характеристикой" value={attrForm.mergeTo} onChange={e=>setAttrForm({...attrForm,mergeTo:e.target.value})}>
+            <option value="">Объединить с другой характеристикой…</option>
+            {cat.attributes.filter(a=>a.key!==editingAttr.key).map(a=><option key={a.key} value={a.key}>{a.name}</option>)}
+          </select>
+          <button className="btn" disabled={busy||!attrForm.mergeTo} onClick={()=>void save('/api/categories/'+cat.id+'/attributes/'+editingAttr.key,{action:'merge',key:attrForm.mergeTo})}>Объединить</button>
+        </div>}
+      </div>}
+      <div className="op-tablewrap"><table><thead><tr><th>Характеристика</th><th>Тип</th><th>Ед.</th><th></th></tr></thead><tbody>
+      {cat.attributes?.map(a=><tr key={a.key}><td><b>{a.name}</b><small>{a.key}</small>{!!a.aliases?.length&&<small>{a.aliases.join(', ')}</small>}</td><td>{types[a.dtype]||a.dtype}</td><td>{a.unit||'—'}</td>
+        <td><button type="button" className="op-textbtn" onClick={()=>{setEditingAttr(a);setAttrForm({name:a.name,dtype:a.dtype,unit:a.unit||'',mergeTo:''});}}>Изменить</button></td></tr>)}</tbody></table></div>
       {!cat.attributes?.length&&<Empty>Характеристик пока нет</Empty>}</>:<Empty>Выберите категорию</Empty>}</section></div>:
-      <section className="panel op-detail"><h3>На согласовании</h3>
-      {pending.map(c=><article className="op-proposal" key={c.id}><div className="op-listhead"><h4>{c.name}</h4><span className="op-tag">Новая категория</span></div>
-      <div className="op-actions"><button className="btn primary" disabled={busy} onClick={()=>void save('/api/categories/'+c.id,{action:'approve',name:c.name})}>Утвердить категорию</button>
-      <button className="btn" disabled={busy} onClick={()=>void save('/api/categories/'+c.id,{action:'reject'})}>Отклонить</button></div></article>)}
-      {candidates.map(c=><CandidateForm key={c.id} c={c} categories={cats} save={save} busy={busy}/>)}
-      {!pending.length&&!candidates.length&&<Empty>{data?'Все изменения рассмотрены':'Загрузка предложений…'}</Empty>}</section>}
+      <section className="panel op-detail"><div className="op-listhead"><h3>Уведомления и критическая проверка</h3>
+        {notifications.length>0&&<button type="button" className="btn" disabled={busy} onClick={()=>void save('/api/notifications/ack-all',{})}>Подтвердить все</button>}</div>
+      {notifications.map(n=><NotificationCard key={'n-'+n.id} n={n} categories={cats} save={save} busy={busy}/>)}
+      {pending.map(c=><PendingCategoryCard key={'c-'+c.id} c={c} categories={cats} save={save} busy={busy}/>)}
+      {candidates.map(c=><CandidateForm key={'cand-'+c.id} c={c} categories={cats} save={save} busy={busy}/>)}
+      {!inboxCount&&<Empty>{data?'Новых уведомлений и критических проверок нет':'Загрузка предложений…'}</Empty>}</section>}
   </div>;
 }
 

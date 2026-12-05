@@ -15,14 +15,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from . import auth
-from .catalog import offers_stmt, run_filters, search, serialize
-from .db import (DATA,ROOT, Activity,Attribute,Candidate,Category,Document,Job,Offer,Product,
+from .catalog import attribute_labels_map, offers_stmt, run_filters, search, serialize
+from .db import (DATA,ROOT, Activity,Attribute,Candidate,Category,Document,Job,Notification,Offer,Product,
                  Review,SessionLocal,Supplier)
 from .files import MAX_BYTES,store_upload
-from .ingest import definitions,one,process,register
+from .ingest import definitions,one,process_batch,register
 from .llm import LLMClient,LLMError
 from .normalization import infer
-from .review import candidate_decision,category_decision,review_decision
+from .review import acknowledge_notifications,attribute_decision,candidate_decision,category_decision,review_decision
 
 write_lock=threading.RLock()
 worker_lock=threading.Lock()
@@ -42,9 +42,7 @@ def required(s,cls,id):
 
 def work(ids,paid=False):
     with worker_lock:
-        for id in ids:
-            with SessionLocal() as s:
-                process(s,id,paid)
+        process_batch(SessionLocal,ids,paid=paid)
 
 
 @asynccontextmanager
@@ -92,7 +90,7 @@ class Login(BaseModel):
 
 
 class Decision(BaseModel):
-    action:Literal['approve','reject','merge']
+    action:Literal['approve','reject','merge','rename']
     name:str|None=Field(default=None,max_length=200)
     key:str|None=Field(default=None,max_length=80)
     dtype:str|None=None
@@ -131,7 +129,9 @@ def dashboard(s=Depends(session)):
     stats={k:count(cls) for k,cls in [('documents',Document),('products',Product),('offers',Offer),('suppliers',Supplier)]}
     stats.update(done=count(Document,Document.status=='done'),categories=count(Category,Category.status=='active'),
                  attributes=count(Attribute),valid=count(Offer,Offer.status=='valid'),reviews=count(Review,Review.status=='pending'),
-                 candidates=count(Candidate,Candidate.status=='pending'),errors=count(Document,Document.status.in_(['error','partial','review'])))
+                 candidates=count(Candidate,Candidate.status=='pending'),
+                 notifications=count(Notification,Notification.status=='unread'),
+                 errors=count(Document,Document.status.in_(['error','partial','review'])))
     cats=s.execute(select(Category.name,func.count(Offer.id)).join(Product,Product.category_id==Category.id).join(
         Offer,Offer.product_id==Product.id).group_by(Category.name).order_by(func.count(Offer.id).desc())).all()
     log=s.scalars(select(Activity).order_by(Activity.id.desc()).limit(6))
@@ -140,29 +140,30 @@ def dashboard(s=Depends(session)):
 
 
 @router.get('/search')
-def find(q:str=Query(min_length=1,max_length=1200),s=Depends(session)):
-    return search(s,q)
+def find(q:str=Query(min_length=1,max_length=1200),actual_only:bool=False,include_undated:bool=False,s=Depends(session)):
+    return search(s,q,actual_only=actual_only,include_undated=include_undated)
 
 
 @router.post('/search/understand')
-def paid_search(q:str=Query(min_length=1,max_length=1200),s=Depends(session)):
+def paid_search(q:str=Query(min_length=1,max_length=1200),actual_only:bool=False,include_undated:bool=False,s=Depends(session)):
     from .paid import understand
     start=time.monotonic()
     plan=understand(s,q)
     cat=one(s,Category,name=plan['category'],status='active')
     filters=[dict(attribute=f['key'],label=f['key'],operator=f['operator'],value=f['value']) for f in plan['filters']]
     return dict(category=plan['category'],filters=filters,warnings=plan['unresolved'],
-                results=run_filters(s,cat,filters) if cat and not plan['unresolved'] else [],seconds=time.monotonic()-start)
+                results=run_filters(s,cat,filters,actual_only=actual_only,include_undated=include_undated) if cat and not plan['unresolved'] else [],
+                actual_only=actual_only,include_undated=include_undated,seconds=time.monotonic()-start)
 
 
 @router.get('/search/export')
-def export_search(q:str=Query(max_length=1200),s=Depends(session)):
-    found=search(s,q)
+def export_search(q:str=Query(max_length=1200),actual_only:bool=False,include_undated:bool=False,s=Depends(session)):
+    found=search(s,q,actual_only=actual_only,include_undated=include_undated)
     out=io.StringIO()
     writer=csv.writer(out,delimiter=';')
-    writer.writerow(['Позиция','Товар','Цена, ₽','Поставщик','Документ','Дата'])
+    writer.writerow(['Позиция','Товар','Цена, ₽','Поставщик','Документ','Дата','Действительно до'])
     for idx,r in enumerate(found['results'],1):
-        cells=[idx,r['name'],r['price_rub'],r['supplier'],r['filename'],r['date']]
+        cells=[idx,r['name'],r['price_rub'],r['supplier'],r['filename'],r['date'],r['valid_until']]
         writer.writerow(["'"+c if isinstance(c,str) and c.lstrip().startswith(('=','+','-','@')) else c for c in cells])
     return Response('\ufeff'+out.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=offers.csv'})
 
@@ -173,7 +174,8 @@ def catalog(s=Depends(session),category:str='',brand:str='',supplier:str=''):
     for field,value in [(Category.name,category),(Product.brand,brand),(Supplier.name,supplier)]:
         if value:
             stmt=stmt.where(field==value)
-    return [serialize(row) for row in s.execute(stmt.order_by(Offer.price_rub,Offer.id))]
+    labels=attribute_labels_map(s)
+    return [serialize(row,attr_labels=labels) for row in s.execute(stmt.order_by(Offer.price_rub,Offer.id))]
 
 
 @router.get('/documents')
@@ -187,7 +189,8 @@ def documents(s=Depends(session)):
 @router.get('/documents/{id}/items')
 def document_items(id:int,s=Depends(session)):
     required(s,Document,id)
-    return [serialize(r) for r in s.execute(offers_stmt().where(Offer.document_id==id).order_by(Offer.line))]
+    labels=attribute_labels_map(s)
+    return [serialize(r,attr_labels=labels) for r in s.execute(offers_stmt().where(Offer.document_id==id).order_by(Offer.line))]
 
 
 @router.get('/documents/{id}/pdf')
@@ -235,19 +238,57 @@ def retry(id:int,tasks:BackgroundTasks,paid:bool=False,s=Depends(session)):
 @router.get('/schema')
 def schema(s=Depends(session)):
     cats=[]
-    for c in s.scalars(select(Category).order_by(Category.name)):
+    for c in s.scalars(select(Category).where(Category.status!='rejected').order_by(Category.name)):
         attrs=[dict(name=a.name,key=a.key,dtype=a.dtype,unit=a.unit,aliases=a.aliases) for a in definitions(s,c)]
-        cats.append(dict(id=c.id,name=c.name,status=c.status,attributes=attrs,schema_version=c.schema_version))
+        cats.append(dict(id=c.id,name=c.name,key=c.key,aliases=c.aliases,status=c.status,attributes=attrs,schema_version=c.schema_version))
     rows=s.execute(select(Candidate,Product,Category,Document,Offer).join(Product,Product.id==Candidate.product_id)
                    .join(Category,Category.id==Product.category_id).join(Document,Document.id==Candidate.document_id)
                    .join(Offer,Offer.product_id==Product.id).where(Candidate.status=='pending'))
-    return dict(categories=cats,candidates=[dict(id=c.id,name=c.name,value=c.value,category=cat.name,document_id=d.id,
-                evidence=o.evidence,filename=d.filename,dtype=infer(c.value)[0],unit=infer(c.value)[1]) for c,p,cat,d,o in rows])
+    notes=[]
+    for n in s.scalars(select(Notification).where(Notification.status=='unread').order_by(Notification.id.desc())):
+        cat=s.get(Category,n.category_id) if n.category_id else None
+        attr=s.get(Attribute,n.attribute_id) if n.attribute_id else None
+        doc=s.get(Document,n.document_id) if n.document_id else None
+        notes.append(dict(
+            id=n.id,kind=n.kind,message=n.message,status=n.status,created_at=n.created_at,
+            category_id=n.category_id,category_name=cat.name if cat else None,
+            attribute_id=n.attribute_id,attribute_key=attr.key if attr else None,
+            attribute_name=attr.name if attr else None,attribute_dtype=attr.dtype if attr else None,
+            attribute_unit=attr.unit if attr else None,
+            document_id=n.document_id,filename=doc.filename if doc else None,details=n.details or {},
+        ))
+    return dict(
+        categories=cats,
+        candidates=[dict(id=c.id,name=c.name,value=c.value,category=cat.name,document_id=d.id,
+                    evidence=o.evidence,filename=d.filename,dtype=infer(c.value)[0],unit=infer(c.value)[1]) for c,p,cat,d,o in rows],
+        notifications=notes,
+    )
 
 
 @router.post('/categories/{id}')
 def decide_category(id:int,data:Decision,s=Depends(session)):
     category_decision(s,id,data)
+    s.commit()
+    return {'ok':True}
+
+
+@router.post('/categories/{id}/attributes/{key}')
+def decide_attribute(id:int,key:str,data:Decision,s=Depends(session)):
+    attribute_decision(s,id,key,data)
+    s.commit()
+    return {'ok':True}
+
+
+@router.post('/notifications/{id}/ack')
+def ack_notification(id:int,s=Depends(session)):
+    acknowledge_notifications(s,id)
+    s.commit()
+    return {'ok':True}
+
+
+@router.post('/notifications/ack-all')
+def ack_all_notifications(s=Depends(session)):
+    acknowledge_notifications(s)
     s.commit()
     return {'ok':True}
 

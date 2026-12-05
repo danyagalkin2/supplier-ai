@@ -6,6 +6,7 @@ attrs==26.1.0
 certifi==2026.11.20
 charset-normalizer==3.5.3
 click==8.5.1
+docling==2.156.0
 et-xmlfile==2.0.0
 fastapi==0.165.0
 flatbuffers==25.12.19
@@ -38,9 +39,6 @@ psycopg-binary==3.3.9
 pydantic==2.14.4
 pydantic-core==2.50.5
 pygments==2.21.0
-pymupdf==2.2
-pymupdf-layout==2.2
-pymupdf4llm==2.2
 pytest==9.2.0
 python-dotenv==1.2.4
 python-multipart==0.0.34
