@@ -305,10 +305,17 @@ def reviews(s=Depends(session)):
     rows=s.execute(select(Review,Document,Offer,Product,Supplier).join(Document,Document.id==Review.document_id)
         .outerjoin(Offer,Offer.id==Review.offer_id).outerjoin(Product,Product.id==Offer.product_id)
         .outerjoin(Supplier,Supplier.id==Document.supplier_id).where(Review.status=='pending').order_by(Review.id.desc()))
-    return [dict(id=r.id,document_id=d.id,filename=d.filename,offer_id=r.offer_id,reason=r.reason,
-                 evidence=o.evidence if o else d.text[:2000],page=o.page if o else 1,name=p.name if p else None,
-                 price=str(o.price) if o and o.price is not None else None,currency=o.currency if o else None,
-                 exchange_rate=str(o.rate) if o and o.rate else None,supplier=sup.name if sup else None) for r,d,o,p,sup in rows]
+    known_suppliers=list(s.scalars(select(Supplier.name).order_by(Supplier.name)))
+    return [dict(
+        id=r.id,document_id=d.id,filename=d.filename,offer_id=r.offer_id,reason=r.reason,
+        evidence=o.evidence if o else (d.text or '')[:2000],scanned_text=d.text or '',
+        ocr=bool((d.details or {}).get('ocr')),doc_date=d.date,
+        page=o.page if o else 1,name=p.name if p else None,
+        price=str(o.price) if o and o.price is not None else None,currency=o.currency if o else 'RUB',
+        exchange_rate=str(o.rate) if o and o.rate else None,
+        supplier=sup.name if sup else ((d.details or {}).get('supplier') or None),
+        supplier_known=bool(sup),suppliers=known_suppliers,
+    ) for r,d,o,p,sup in rows]
 
 
 @router.post('/reviews/{id}')

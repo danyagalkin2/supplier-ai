@@ -6,7 +6,7 @@ import pytest
 
 from backend.app.files import check_pdf
 from backend.app.normalization import canonical
-from backend.app.parsing import parse_page, parse_pdf
+from backend.app.parsing import _clean_ocr_text, _split_inline_items, parse_page, parse_pdf
 from scripts.prepare_data import extract_archive
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,3 +51,19 @@ def test_docling_check_pdf_rejects_corrupt_and_canonical_uses_russian_translit(t
         check_pdf(bad)
     assert canonical("Уровень шума") == "uroven_shuma"
     assert not canonical("Ширина скашивания").startswith("field_")
+
+
+def test_ocr_homoglyphs_and_inline_paragraph_splitting():
+    cleaned = _clean_ocr_text('000 "SервисПартнёр"\nЧaйник элeктрический Вгаип Wк 7210\nЧайник электрический Вогк К800')
+    assert 'ООО "СервисПартнёр"' in cleaned
+    assert 'Чайник электрический Braun' in cleaned
+    assert 'Чайник электрический Bork K800' in cleaned
+
+    inline = _split_inline_items(
+        'ООО "Тест" Чайники электрические Чайник электрический Philips HD9350 '
+        'мощность 2200 Вт 3 420.00 ₽ × 3 = 10 260.00 ₽ '
+        'Чайник электрический Electrolux EWA 7800 мощность 2400 Вт 2 990.00 ₽ × 3 = 8 970.00 ₽'
+    )
+    rows = parse_page(inline, "Чайники электрические", 1)
+    assert len(rows) == 2
+    assert [(r["brand"], r["price"]) for r in rows] == [("Philips", "3420.00"), ("Electrolux", "2990.00")]

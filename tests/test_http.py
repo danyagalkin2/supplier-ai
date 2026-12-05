@@ -47,5 +47,16 @@ def test_authenticated_upload_review_retry_export(tmp_path, monkeypatch):
         assert len(c.get('/api/search', params={'q': 'Электрочайники'}).json()['results']) == 2
         assert len(c.get('/api/search', params={'q': 'Электрочайники', 'actual_only': True}).json()['results']) == 2
         assert '2480.50' in c.get('/api/search/export', params={'q': 'Электрочайники'}).text
+        # Document-level review (e.g. F-missing-price) exposes scanned_text and supplier suggestions, and allows manual approval.
+        f_pdf = (Path('demo/synthetic_documents') / 'F-missing-price.pdf').read_bytes()
+        c.post('/api/documents', files={'file': ('F-missing-price.pdf', f_pdf)})
+        revs = c.get('/api/reviews').json()
+        assert len(revs) == 1
+        assert 'Veya K-Plus' in revs[0]['scanned_text']
+        assert 'ООО «Учебная мануфактура Вея»' in revs[0]['suppliers']
+        assert c.post(f'/api/reviews/{revs[0]["id"]}', json={
+            'action': 'approve', 'name': 'Чайник Veya K-Plus', 'supplier': revs[0]['suppliers'][0],
+            'price': '3100', 'currency': 'RUB'
+        }).status_code == 200
         assert c.post('/api/logout').status_code == 200
         assert c.get(f'/api/documents/{doc}/pdf').status_code == 401

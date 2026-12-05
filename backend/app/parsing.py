@@ -16,7 +16,7 @@ from docling_core.types.doc import ContentLayer
 from docling_core.types.doc.page import TextCellUnit
 from docling_parse.pdf_parser import DoclingPdfParser
 
-PARSER_VERSION = "docling-v1"
+PARSER_VERSION = "docling-v2"
 MONEY = r"(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?"
 CATEGORIES = {
     "чайник": ("Чайники электрические", "kettle_l"),
@@ -27,11 +27,25 @@ CATEGORIES = {
 PRODUCT = r"(?:Чайник\b|Мультиварка\b|Микроволновая\s+печь\b|Кофемашина\b|Кофеварка\b)"
 BRANDS = ("Bialetti Bosch Braun Bork Cuckoo Daewoo DeLonghi Electrolux Gorenje Jura Kitfort Krups LG "
           "Midea Moulinex Nivona Panasonic Philips Polaris Redmond Saeco Samsung Scarlett Tefal Xiaomi Yummy").split()
-_CYR_TO_LAT = str.maketrans({
-    "А": "A", "а": "a", "В": "B", "Е": "E", "е": "e", "З": "3", "К": "K", "к": "k",
-    "М": "M", "м": "m", "Н": "H", "О": "O", "о": "o", "Р": "P", "р": "p",
-    "С": "C", "с": "c", "Т": "T", "У": "Y", "у": "y", "Х": "X", "х": "x", "і": "i", "І": "I",
+_BRAND_MAP = {b.lower(): b for b in BRANDS}
+_LAT_TO_CYR = str.maketrans({
+    "A": "А", "a": "а", "B": "В", "C": "С", "c": "с", "E": "Е", "e": "е",
+    "H": "Н", "K": "К", "k": "к", "M": "М", "m": "м", "O": "О", "o": "о",
+    "P": "Р", "p": "р", "S": "С", "T": "Т", "X": "Х", "x": "х", "y": "у", "Y": "У",
 })
+_OCR_CYR_TO_LAT = str.maketrans({
+    "А": "A", "а": "a", "В": "B", "в": "b", "Г": "R", "г": "r", "Д": "D", "д": "d",
+    "Е": "E", "е": "e", "З": "3", "И": "U", "и": "u", "Й": "U", "й": "u",
+    "К": "K", "к": "k", "Л": "L", "л": "l", "М": "M", "м": "m", "Н": "H", "н": "h",
+    "О": "O", "о": "o", "П": "N", "п": "n", "Р": "P", "р": "p", "С": "C", "с": "c",
+    "Т": "T", "т": "t", "У": "Y", "у": "y", "Х": "X", "х": "x", "і": "i", "І": "I", "ј": "j",
+})
+# Also support common Samsung/Panasonic OCR shapes like 'Sатsипд' -> 'Samsung' where 'д'->'g' or 'а'->'a'
+_BRAND_ALIASES = {
+    "samsund": "Samsung", "samsunq": "Samsung", "samsumg": "Samsung",
+    "panasonuc": "Panasonic", "panasonik": "Panasonic",
+    "delonqhi": "DeLonghi", "electrolvx": "Electrolux",
+}
 
 
 def number(raw):
@@ -91,13 +105,109 @@ def _has_text_layer(path: Path) -> bool:
             pdf.unload()
 
 
+def _fix_ocr_token(token: str) -> str:
+    # Fix mixed Cyrillic+Latin tokens: known Brands, Model codes, or Russian words.
+    lat_folded = token.translate(_OCR_CYR_TO_LAT)
+    low = re.sub(r"[^a-z0-9]", "", lat_folded.lower())
+    if low in _BRAND_MAP:
+        return _BRAND_MAP[low]
+    if low in _BRAND_ALIASES:
+        return _BRAND_ALIASES[low]
+
+    cyr_cnt = len(re.findall(r"[а-яА-ЯёЁ]", token))
+    lat_cnt = len(re.findall(r"[a-zA-Z]", token))
+    has_dig = bool(re.search(r"\d", token))
+
+    # Model codes with digits + Cyrillic homoglyphs (e.g. НД935о -> HD9350, КТ-6401 -> KT-6401, FFL020мS0 -> FFL020MS0).
+    if cyr_cnt and has_dig and re.fullmatch(r"[A-Za-z0-9./-]+", lat_folded):
+        return re.sub(r"(?<=\d)[oO]", "0", lat_folded)
+
+    # Mostly Latin code words with stray Cyrillic letters (e.g. Wк -> WK, SkуКettle -> SkyKettle).
+    if lat_cnt >= cyr_cnt and cyr_cnt > 0 and re.fullmatch(r"[A-Za-z0-9./-]+", lat_folded):
+        return lat_folded
+
+    # Mostly Russian words with stray Latin letters (e.g. SервисПартнёр -> СервисПартнёр, Чaйник -> Чайник).
+    if cyr_cnt >= 2 and lat_cnt > 0:
+        cyr_folded = token.translate(_LAT_TO_CYR)
+        if re.fullmatch(r"[а-яА-ЯёЁ-]+", cyr_folded):
+            return cyr_folded
+
+    return token
+
+
 def _clean_ocr_text(text: str) -> str:
     text = re.sub(r"\b(?:[ОO]0[ОO0]|0[ОO][ОO0]|[ОO][ОO0]0)\b", "ООО", text)
+    text = re.sub(r'\b000(?=\s*["«])', "ООО", text)
+    text = re.sub(r"\b[оО]{3}\b", "ООО", text, flags=re.I)
     text = re.sub(r"\b[иИ][Пп]\b", "ИП", text)
+    text = re.sub(r"\bт[дД]\b", "ТД", text)
     text = re.sub(r"\b[Ии][НнH]{2}\b", "ИНН", text)
     text = re.sub(r"\bру6\.?", "руб.", text, flags=re.I)
     text = re.sub(r"(?<=\d)\s*BT\b", " Вт", text)
-    return text
+    lines = []
+    for line in text.splitlines():
+        tokens = re.split(r"(\s+)", line)
+        fixed = []
+        for tok in tokens:
+            if not tok or tok.isspace():
+                fixed.append(tok)
+            else:
+                m = re.match(r'^([^\wА-Яа-яЁё]*)([\wА-Яа-яЁё./-]+)([^\wА-Яа-яЁё]*)$', tok)
+                fixed.append(f"{m[1]}{_fix_ocr_token(m[2])}{m[3]}" if m else tok)
+        lines.append("".join(fixed))
+    # Fix Cyrillic two-letter model prefixes before digits (e.g. "Tefal ко 3711" -> "Tefal KO 3711").
+    joined = "\n".join(lines)
+    return re.sub(
+        r"\b([а-яА-Я]{1,3})(?=\s+\d{3,4}\b)",
+        lambda m: m[1].translate(_OCR_CYR_TO_LAT).upper() if m[1].lower() in {"ко", "к", "м", "н", "т", "с"} else m[0],
+        joined,
+    )
+
+
+def _split_inline_items(text: str) -> str:
+    out = []
+    for line in text.splitlines():
+        line = re.sub(
+            r"(?<=[^\s\n])\s+(?=(?:Чайник|Мультиварка|Микроволновая\s+печь|Кофемашина|Кофеварка)\s+[А-ЯЁа-яёA-Za-z])",
+            "\n",
+            line,
+        )
+        line = re.sub(r"(?m)^(\d+[.)]?\s*\|?\s*)\n", r"\1", line)
+        line = re.sub(r"(?<=₽)\s+(?=\d[\d\s]*[.,]\d{2}\s*₽\s*с\s*НДС\b)", "\n", line)
+        line = re.sub(r"\s+(?=(?:ИТОГО|Всего НДС|Общая сумма)\b)", "\n", line)
+        out.append(line)
+    return "\n".join(out)
+
+
+def _extract_text_docling_parse(path: Path) -> str:
+    parser = DoclingPdfParser()
+    pdf = parser.load(str(path))
+    pages = []
+    try:
+        for _, page in pdf.iterate_pages():
+            cells = [c for c in page.iterate_cells(unit_type=TextCellUnit.LINE) if c.text.strip()]
+            cells.sort(key=lambda c: (-round(c.rect.r_y0, 1), c.rect.r_x0))
+            lines = []
+            cur_y = None
+            cur_row = []
+            for c in cells:
+                if cur_y is None or abs(c.rect.r_y0 - cur_y) <= 3.0:
+                    cur_row.append(c)
+                    if cur_y is None:
+                        cur_y = c.rect.r_y0
+                else:
+                    cur_row.sort(key=lambda x: x.rect.r_x0)
+                    lines.append(" ".join(x.text.strip() for x in cur_row))
+                    cur_row = [c]
+                    cur_y = c.rect.r_y0
+            if cur_row:
+                cur_row.sort(key=lambda x: x.rect.r_x0)
+                lines.append(" ".join(x.text.strip() for x in cur_row))
+            pages.append("\n".join(lines))
+        return "\f".join(pages)
+    finally:
+        if hasattr(pdf, "unload"):
+            pdf.unload()
 
 
 def _markdown_to_lines(md: str) -> str:
@@ -116,7 +226,9 @@ def _markdown_to_lines(md: str) -> str:
 
 
 def _docling_extract(path: Path, use_ocr: bool) -> str:
-    res = _converter(use_ocr).convert(str(path))
+    if not use_ocr:
+        return _extract_text_docling_parse(path)
+    res = _converter(True).convert(str(path))
     doc = res.document
     page_numbers = sorted(doc.pages.keys()) if getattr(doc, "pages", None) else [None]
     pages = []
@@ -125,9 +237,7 @@ def _docling_extract(path: Path, use_ocr: bool) -> str:
             page_no=pno,
             included_content_layers={ContentLayer.BODY, ContentLayer.FURNITURE},
         )
-        cleaned = _markdown_to_lines(md)
-        if use_ocr:
-            cleaned = _clean_ocr_text(cleaned)
+        cleaned = _split_inline_items(_clean_ocr_text(_markdown_to_lines(md)))
         pages.append(cleaned)
     return "\f".join(pages)
 
@@ -194,15 +304,21 @@ def _match_brand(name: str):
     direct = field(r"\b(" + "|".join(BRANDS) + r")\b", name)
     if direct:
         return direct
-    folded = name.translate(_CYR_TO_LAT)
-    return field(r"\b(" + "|".join(BRANDS) + r")\b", folded)
+    folded = name.translate(_OCR_CYR_TO_LAT)
+    direct = field(r"\b(" + "|".join(BRANDS) + r")\b", folded)
+    if direct:
+        return direct
+    for tok in re.findall(r"[A-Za-z]+", folded):
+        if tok.lower() in _BRAND_ALIASES:
+            return _BRAND_ALIASES[tok.lower()]
+    return None
 
 
 def make_item(name, block, price, currency, category, page, brand=None, model=None):
     if not brand:
         brand = _match_brand(name)
     if brand and not model:
-        folded = name.translate(_CYR_TO_LAT)
+        folded = name.translate(_OCR_CYR_TO_LAT)
         parts = re.split(r"\b" + re.escape(brand) + r"\b", folded, flags=re.I)
         if len(parts) > 1:
             candidate = parts[-1].strip()
@@ -299,7 +415,7 @@ def parse_page(text, category, page):
             amounts = re.findall(r"(?<!\d)(?:\d{1,3}(?: \d{3})+|\d+)[.,]\d{2}", tail)
             if len(amounts) >= 2:
                 price, cur = amounts[1], "RUB"
-            if i+1 < end and not re.search(r"[а-яё]{3,}", lines[i+1], re.I):
+            if i+1 < end and not re.search(r"[а-яё]{3,}", lines[i+1], re.I) and not re.match(r"^\s*\d+\s*[.|)]", lines[i+1]):
                 name += " " + lines[i+1].strip()
             if head_price and price:
                 before_tax = number(head_price[1])
@@ -363,6 +479,8 @@ def parse_pdf(path, cache_dir=None):
     declared = field(r"(?:Категория|Предмет)\s*:\s*([^\n(|]+)", text)
     category = category_for(declared)[0] if declared else next((v[0] for k, v in CATEGORIES.items() if k in text.lower()), None)
     supplier = field(r"Поставщик:\s*\|?\s*([^|\n]+)", text) or field(r"^\s*((?:ООО|ИП)\s+[^|\n]+)", text)
+    if supplier:
+        supplier = re.split(r"\s+\bИНН\b", supplier, maxsplit=1, flags=re.I)[0].strip()
     inn = field(r"ИНН\s*:?\s*\|?\s*(\d{12}|\d{10})\b", text) or field(r"^\s*(\d{12}|\d{10})\s*[·:|]", text)
     date_str = iso_date(field(r"(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})", text))
     valid_until = iso_date(

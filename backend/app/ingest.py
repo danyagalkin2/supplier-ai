@@ -454,19 +454,24 @@ def process(s, doc_id, paid=False, majority_keys=None):
 
 
 def process_batch(session_factory, doc_ids, paid=False):
-    """Pre-parse batch documents so majority attributes across a ZIP are recognized cleanly."""
-    from .parsing import parse_pdf
-    parsed_docs = []
-    if len(doc_ids) > 1:
-        with session_factory() as s:
-            for doc_id in doc_ids:
-                doc = s.get(Document, doc_id)
-                if doc and doc.status not in ('done', 'partial'):
-                    try:
-                        parsed_docs.append(parse_pdf(Path(doc.path), cache_dir=DATA / 'processed'))
-                    except Exception:
-                        pass
-    majority_keys = compute_batch_majority(parsed_docs) if parsed_docs else set()
+    """Process documents sequentially with live per-document progress updates."""
+    attr_doc_counts = defaultdict(set)
     for doc_id in doc_ids:
         with session_factory() as s:
-            process(s, doc_id, paid=paid, majority_keys=majority_keys)
+            process(s, doc_id, paid=paid)
+            if len(doc_ids) > 1:
+                rows = s.execute(
+                    select(Product.category_id, Product.attrs)
+                    .join(Offer, Offer.product_id == Product.id)
+                    .where(Offer.document_id == doc_id)
+                ).all()
+                for cat_id, attrs in rows:
+                    for key in (attrs or {}):
+                        attr_doc_counts[(cat_id, key)].add(doc_id)
+                majority_pairs = {pair for pair, docs_seen in attr_doc_counts.items() if len(docs_seen) >= 2}
+                if majority_pairs:
+                    for n in s.scalars(select(Notification).where(Notification.kind == 'attribute_added', Notification.status == 'unread')):
+                        attr = s.get(Attribute, n.attribute_id) if n.attribute_id else None
+                        if attr and (n.category_id, attr.key) in majority_pairs:
+                            n.status = 'read'
+                    s.commit()

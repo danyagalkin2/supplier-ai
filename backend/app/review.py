@@ -1,7 +1,7 @@
 import re
 from sqlalchemy import delete, select
 from .db import Activity, Attribute, Binding, Candidate, Category, Document, Notification, Offer, Product, Review, Supplier
-from .ingest import add, define, definitions, one, refresh, resolve
+from .ingest import add, category, define, definitions, one, refresh, resolve
 from .normalization import canonical, decimal_number, infer, norm, rubles, typed
 
 
@@ -218,17 +218,38 @@ def review_decision(s, rid, decision):
         curr = decision.currency or o.currency
         rate = decimal_number(decision.exchange_rate) if decision.exchange_rate is not None else o.rate
         total = rubles(price, curr, rate)
-        if decision.supplier and not doc.supplier_id:
-            sup = one(s, Supplier, identity=norm(decision.supplier)) or add(s, Supplier, identity=norm(decision.supplier), name=decision.supplier)
-            doc.supplier_id = sup.id
+        if decision.supplier:
+            sup_name = decision.supplier.strip()
+            if sup_name and (not doc.supplier_id or norm(s.get(Supplier, doc.supplier_id).name) != norm(sup_name)):
+                sup = one(s, Supplier, identity=norm(sup_name)) or add(s, Supplier, identity=norm(sup_name), name=sup_name)
+                doc.supplier_id = sup.id
         name = (decision.name or p.name).strip()
         if not doc.supplier_id or not name or name == 'Без названия' or not o.evidence:
             raise ValueError('Нужны поставщик, название и исходная строка')
         p.name = name
         o.price, o.currency, o.rate, o.price_rub, o.status = price, curr, rate, total, 'valid'
         r.status = 'approved'
+    elif decision.action == 'approve' and not o:
+        price = decimal_number(decision.price)
+        curr = decision.currency or 'RUB'
+        rate = decimal_number(decision.exchange_rate) if decision.exchange_rate is not None else None
+        total = rubles(price, curr, rate)
+        sup_name = (decision.supplier or '').strip()
+        if sup_name:
+            sup = one(s, Supplier, identity=norm(sup_name)) or add(s, Supplier, identity=norm(sup_name), name=sup_name)
+            doc.supplier_id = sup.id
+        name = (decision.name or '').strip()
+        if not doc.supplier_id or not name:
+            raise ValueError('Укажите наименование товара, поставщика и цену')
+        cat = category(s, decision.key or name, doc_id=doc.id)
+        prod = add(s, Product, category_id=cat.id, name=name, attrs={}, schema_version=cat.schema_version)
+        next_line = (max((row.line for row in s.scalars(select(Offer).where(Offer.document_id == doc.id))), default=0) + 1)
+        evidence = (doc.text or '').strip()[:500] or name
+        add(s, Offer, document_id=doc.id, product_id=prod.id, line=next_line, price=price, currency=curr,
+            rate=rate, price_rub=total, unit='шт', evidence=evidence, page=1, status='valid', raw={'manual': True})
+        r.status = 'approved'
     else:
-        raise ValueError('Для документа без строк доступны повторное извлечение и отклонение')
+        raise ValueError('Укажите действие для проверки')
     r.resolution = decision.model_dump(exclude_none=True)
     s.flush()
     refresh(s, doc)

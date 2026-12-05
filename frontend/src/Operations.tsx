@@ -26,8 +26,8 @@ type NotificationRow = {
 };
 type SchemaData = { categories: Category[]; candidates: Candidate[]; notifications?: NotificationRow[] };
 type Review = { id: number; document_id: number; offer_id?: number; filename: string; reason: string;
-  evidence?: string; page?: number; name?: string; price?: string; currency?: string;
-  exchange_rate?: string; supplier?: string };
+  evidence?: string; scanned_text?: string; ocr?: boolean; doc_date?: string; page?: number; name?: string;
+  price?: string; currency?: string; exchange_rate?: string; supplier?: string; supplier_known?: boolean; suppliers?: string[] };
 
 const states: Record<string,string> = {
   new:'Загружен', queued:'В очереди', pending:'На согласовании', parsing:'Распознавание',
@@ -310,7 +310,7 @@ export function Schema(){
 
 function Correction({review,onChange}:{review:Review;onChange:()=>Promise<void>}){
   const [fields,setFields]=useState({name:review.name||'',supplier:review.supplier||'',price:review.price??'',currency:review.currency||'RUB',exchange_rate:review.exchange_rate??''});
-  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[showPdf,setShowPdf]=useState(false);
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[view,setView]=useState<'evidence'|'scan'|'pdf'>('evidence');
   function update(key:keyof typeof fields,value:string){setFields(prev=>({...prev,[key]:value}));}
   async function submit(action:'approve'|'reject'){
     setBusy(true);setError('');
@@ -324,21 +324,40 @@ function Correction({review,onChange}:{review:Review;onChange:()=>Promise<void>}
     catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   const save=(e:FormEvent)=>{e.preventDefault();void submit('approve');};
+  const supplierListId = 'suppliers-' + review.id;
+  const suggestions = (review.suppliers||[]).filter(s=>s!==fields.supplier).slice(0,8);
   return <section className="panel op-detail"><div className="op-listhead"><h3>{review.offer_id?'Проверка предложения':'Проверка документа'}</h3><PdfLink id={review.document_id} page={review.page}/></div>
-    <div className="op-reason"><AlertCircle size={17}/><span>{review.reason}</span></div>
-    <div className="op-evidence"><div className="op-listhead"><h4>Фрагмент источника</h4><button className="op-textbtn" onClick={()=>setShowPdf(!showPdf)}>{showPdf?'Показать текст':'Показать PDF'}</button></div>
-      {showPdf?<iframe className="op-pdf" title="Исходная страница" src={pdf(review.document_id,review.page)}/>:<blockquote>{review.evidence||'Фрагмент не извлечён. Откройте оригинал для сверки.'}</blockquote>}</div>
-    {!review.offer_id?<><Notice error>{error}</Notice><div className="op-actions">
-      <button className="btn primary" disabled={busy} onClick={()=>void retry()}>Повторить извлечение</button>
-      <button className="btn" disabled={busy} onClick={()=>void submit('reject')}>Отклонить документ</button></div></>:
+    <div className="op-reason"><AlertCircle size={17}/><span><b>Что не прошло проверку:</b> {review.reason}</span></div>
+    <div className="op-facts">
+      <div><small>Распознавание</small><strong>{review.ocr?'Скан (OCR)':'Текстовый PDF'}</strong></div>
+      <div><small>Поставщик в документе</small><strong>{review.supplier||'Не распознан'}</strong></div>
+      <div><small>Дата КП</small><strong>{review.doc_date||'Не указана'}</strong></div>
+    </div>
+    <div className="op-evidence">
+      <div className="op-tabs">
+        <button type="button" className={view==='evidence'?'selected':''} onClick={()=>setView('evidence')}>Фрагмент строки</button>
+        <button type="button" className={view==='scan'?'selected':''} onClick={()=>setView('scan')}>Всё распознанное</button>
+        <button type="button" className={view==='pdf'?'selected':''} onClick={()=>setView('pdf')}>Оригинал PDF</button>
+      </div>
+      {view==='pdf'?<iframe className="op-pdf" title="Исходная страница" src={pdf(review.document_id,review.page)}/>:
+        view==='scan'?<blockquote>{review.scanned_text||'Распознанный текст пуст. Откройте оригинал PDF.'}</blockquote>:
+        <blockquote>{review.evidence||'Фрагмент не извлечён. Откройте «Всё распознанное» или оригинал PDF.'}</blockquote>}
+    </div>
     <form onSubmit={save}><div className="op-formgrid">
-    <label>Наименование<input value={fields.name} onChange={e=>update('name',e.target.value)} required/></label>
-    <label>Поставщик<input value={fields.supplier} readOnly={Boolean(review.supplier)} onChange={e=>update('supplier',e.target.value)} required/></label>
-    <label>Цена за единицу<input inputMode="decimal" value={fields.price} onChange={e=>update('price',e.target.value)} required/></label>
+    <label>Наименование<input value={fields.name} onChange={e=>update('name',e.target.value)} placeholder="Название и модель товара" required/></label>
+    <label>Поставщик<input list={supplierListId} value={fields.supplier} onChange={e=>update('supplier',e.target.value)} placeholder="Выберите из списка или введите" required/>
+      <datalist id={supplierListId}>{(review.suppliers||[]).map(s=><option key={s} value={s}/>)}</datalist>
+    </label>
+    <label>Цена за единицу<input inputMode="decimal" value={fields.price} onChange={e=>update('price',e.target.value)} placeholder="Например, 3420.00" required/></label>
     <label>Валюта<select value={fields.currency} onChange={e=>update('currency',e.target.value)}>{['RUB','USD','EUR','CNY'].map(c=><option key={c}>{c}</option>)}</select></label>
     {fields.currency!=='RUB'&&<label>Курс из документа<input inputMode="decimal" value={fields.exchange_rate} onChange={e=>update('exchange_rate',e.target.value)} required/></label>}</div>
+    {!review.supplier_known&&suggestions.length>0&&<div className="op-inline" style={{marginBottom:12}}>
+      <small>Известные поставщики:</small>
+      {suggestions.slice(0,4).map(s=><button type="button" key={s} className="op-textbtn" onClick={()=>update('supplier',s)}>{s}</button>)}
+    </div>}
     <Notice error>{error}</Notice><div className="op-actions"><button className="btn primary" disabled={busy}>Сохранить и утвердить</button>
-    <button type="button" className="btn" disabled={busy} onClick={()=>void submit('reject')}>Отклонить</button></div></form>}
+    {!review.offer_id&&<button type="button" className="btn" disabled={busy} onClick={()=>void retry()}>Повторить извлечение</button>}
+    <button type="button" className="btn" disabled={busy} onClick={()=>void submit('reject')}>{review.offer_id?'Отклонить':'Отклонить документ'}</button></div></form>
   </section>;
 }
 
