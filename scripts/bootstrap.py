@@ -85,7 +85,7 @@ def bootstrap(mode, *, reset=False):
             doc,new=register(s,source_dir/name,name)
             if new or doc.status in ('queued','processing'):
                 s.commit()
-                process(s,doc.id)
+                process(s,doc.id,offline_seed=True)
         if first:
             state.seconds=round(time.monotonic()-t,3)
         s.commit()

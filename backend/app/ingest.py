@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import base64
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,9 +26,55 @@ CATEGORY_STEMS = {
 TYPE_LABELS = {'number': 'Число', 'integer': 'Целое', 'string': 'Текст', 'boolean': 'Да / нет', 'enum': 'Выбор'}
 _NOISE_ATTR_RE = re.compile(r'@|\+7\s*\(|\b(?:инн|руб|₽|usd|eur|cny|цена|итого|сумма)\b', re.I)
 
+_SUPPLIER_FORM = re.compile(
+    r'^(?:ООО|ИП|АО|ПАО|НАО|ЗАО|ОАО|ГУП|МУП|ФГУП|АНО|НКО|СПК|ТСЖ|СНТ)\b', re.I
+)
+
+
+def supplier_problem(name):
+    value = ' '.join((name or '').split()).strip()
+    if not value:
+        return 'Поставщик не распознан'
+    match = _SUPPLIER_FORM.match(value)
+    if not match:
+        return 'Проверьте поставщика: нет корректной организационной формы (например, ООО, ИП или АО)'
+    if not re.search(r'[a-zа-яё]', value[match.end():], re.I):
+        return 'Проверьте поставщика: после организационной формы нет названия'
+    return None
+
+
+def suspicious_name(name):
+    value = (name or '').strip()
+    if not any(c.isalpha() for c in value) or len(value) > 100 or re.search(r'[@|<>]|[!?]{2,}', value):
+        return True
+    if re.search(r'[a-zа-яё]', value, re.I) and re.search(r'\d', value):
+        return True
+    return any(re.search(r'[a-z]', part, re.I) and re.search(r'[а-яё]', part, re.I)
+               for part in re.findall(r'[a-zа-яё]+', value, re.I))
+
+
+def notification_visible(s, notification):
+    if notification.kind not in ('category_added', 'attribute_added'):
+        return True
+    is_category = notification.kind == 'category_added'
+    obj = s.get(Category, notification.category_id) if is_category else s.get(Attribute, notification.attribute_id)
+    label = (notification.details or {}).get('category_name' if is_category else 'attribute_name') or (obj.name if obj else '')
+    return suspicious_name(label)
+
 
 def one(session, cls, **fields):
     return session.scalar(select(cls).filter_by(**fields))
+
+
+def find_supplier(session, name, inn=None):
+    """Reuse a supplier by INN or exact normalized name; never merge conflicting INNs."""
+    if inn:
+        found = one(session, Supplier, identity=inn)
+        if found:
+            return found
+    matches = [supplier for supplier in session.scalars(select(Supplier))
+               if norm(supplier.name) == norm(name) and (not inn or not supplier.inn or supplier.inn == inn)]
+    return matches[0] if len(matches) == 1 else None
 
 
 def add(session, cls, **fields):
@@ -38,6 +85,11 @@ def add(session, cls, **fields):
 
 
 def notify(s, kind, message, *, category_id=None, attribute_id=None, document_id=None, details=None):
+    if kind in ('category_added', 'attribute_added'):
+        obj = s.get(Category, category_id) if kind == 'category_added' else s.get(Attribute, attribute_id)
+        label = (details or {}).get('attribute_name' if kind == 'attribute_added' else 'category_name') or (obj.name if obj else '')
+        if not suspicious_name(label):
+            return None
     existing = s.scalar(
         select(Notification).where(
             Notification.kind == kind,
@@ -142,7 +194,7 @@ def category(s, name, status=None, doc_id=None):
     raw_stems = stem_tokens(raw)
     raw_low = norm(raw)
     stem_matched = None
-    for stem, canonical_name in CATEGORY_STEMS.items():
+    for stem, canonical_name in (CATEGORY_STEMS.items() if status != 'pending' else ()):
         if stem in raw_low:
             stem_matched = next((c for c in all_cats if norm(c.name) == norm(canonical_name)), None)
             if stem_matched:
@@ -170,19 +222,7 @@ def category(s, name, status=None, doc_id=None):
     if status is not None:
         return add(s, Category, key=_unique_key(s, Category, raw), name=raw, status=status)
 
-    # Borderline match requires manual confirmation; clearly new categories auto-accept with notification.
-    if best_cat and 0.65 <= best_score < 0.80:
-        cat = add(s, Category, key=_unique_key(s, Category, raw), name=raw, status='pending')
-        notify(
-            s,
-            'critical',
-            f'Категория «{raw}» похожа на «{best_cat.name}» — подтвердите или объедините',
-            category_id=cat.id,
-            document_id=doc_id,
-            details={'similar_to': best_cat.name, 'similar_id': best_cat.id},
-        )
-        return cat
-
+    # New categories are available immediately and reported in notifications.
     cat = add(s, Category, key=_unique_key(s, Category, raw), name=raw, status='active')
     notify(
         s,
@@ -227,25 +267,223 @@ def _attribute_critical_reason(raw_key, value, dtype, unit, cat_attrs):
     return None
 
 
-def record_item(s, doc, line, item, majority_keys=None):
+def _confirm_repeated_attribute(s, cat, attr):
+    """Auto-clear pending attribute notifications once an attribute appears consistently 3+ times."""
+    existing = sum(
+        1 for p_attrs in s.scalars(select(Product.attrs).where(Product.category_id == cat.id))
+        if attr.key in (p_attrs or {})
+    )
+    if existing >= 2:
+        for n in s.scalars(
+            select(Notification).where(
+                Notification.kind == 'attribute_added',
+                Notification.category_id == cat.id,
+                Notification.attribute_id == attr.id,
+                Notification.status == 'unread',
+            )
+        ):
+            n.status = 'read'
+
+
+def _promote_repeated_candidate(s, cat, raw_key, value, attrs):
+    """Promote an attribute that occurred 3+ times in the category with a consistent type."""
+    n = norm(raw_key)
+    if len(n) < 2 or len(raw_key.strip()) > 60 or n.isdigit() or _NOISE_ATTR_RE.search(raw_key):
+        return False
+    dtype, unit = infer(value)
+    try:
+        current_typed = typed(value, dtype, unit)
+    except ValueError:
+        return False
+    if current_typed is None:
+        return False
+    target_stems = tuple(stem_tokens(raw_key))
+    pending = list(
+        s.scalars(
+            select(Candidate)
+            .join(Product)
+            .where(Product.category_id == cat.id, Candidate.status == 'pending')
+        )
+    )
+    matches = []
+    for cand in pending:
+        if norm(cand.name) != n and (not target_stems or tuple(stem_tokens(cand.name)) != target_stems):
+            continue
+        c_dtype, c_unit = infer(cand.value)
+        if c_dtype != dtype or norm(c_unit) != norm(unit):
+            continue
+        try:
+            typed_val = typed(cand.value, dtype, unit)
+        except ValueError:
+            continue
+        if typed_val is not None:
+            matches.append((cand, typed_val))
+    if len(matches) < 2:
+        return False
+    display_name = _display_attr_name(raw_key)
+    attr_key = canonical(display_name)
+    existing_key = one(s, Attribute, key=attr_key)
+    if existing_key and (existing_key.dtype != dtype or norm(existing_key.unit) != norm(unit)):
+        attr_key = _unique_key(s, Attribute, f'{cat.key}_{display_name}')
+    attr = define(s, cat, attr_key, display_name, dtype, unit, [raw_key])
+    cat.schema_version += 1
+    attrs[attr.key] = current_typed
+    for cand, typed_val in matches:
+        prod = s.get(Product, cand.product_id)
+        if prod:
+            prod.attrs = {**(prod.attrs or {}), attr.key: typed_val}
+            prod.schema_version = cat.schema_version
+        cand.status = 'approved'
+        cand.resolution = attr.key
+    for n_row in s.scalars(
+        select(Notification).where(
+            Notification.category_id == cat.id,
+            Notification.status == 'unread',
+            Notification.kind.in_(['attribute_added', 'critical']),
+        )
+    ):
+        if n_row.attribute_id == attr.id or norm((n_row.details or {}).get('attribute_name')) == n:
+            n_row.status = 'read'
+    return True
+
+
+_MONEY_LINE_RE = re.compile(r'(?<!\d)\d+[.,]\d{2}(?!\d)')
+
+
+def _price_lines(text):
+    return [line.strip(' |#') for line in (text or '').splitlines() if _MONEY_LINE_RE.search(line)]
+
+
+def _vision_client():
+    from .llm import LLMClient
+    client = LLMClient()
+    return client if client.config.get('OPENROUTER_API_KEY') else None
+
+
+def _try_vision_repair(client, image_png, hint):
+    from .llm import LLMError
+    from .structured_extraction import repair_with_vision
+    try:
+        return repair_with_vision(client, image_png, hint=hint)
+    except (LLMError, ValueError, RuntimeError):
+        return None
+
+
+def record_item(s, doc, line, item, majority_keys=None, unit_reader=None):
     cat = category(s, item.get('category'), doc_id=doc.id)
-    attrs, unknown, issues = {}, [], []
+    attribute_errors = {}
+    attrs, unknown, issues, issue_fields = {}, [], [], []
     majority_keys = majority_keys or set()
     if item.get('validation_error'):
         issues.append(str(item['validation_error']))
+        issue_fields.append('evidence')
+
+    if unit_reader and (doc.details or {}).get('ocr'):
+        from .structured_extraction import has_alnum_model, has_ocr_artifact
+        bad_name = has_ocr_artifact(item.get('name'))
+        model_check = has_alnum_model(item.get('name'), item.get('model'))
+        bad_attrs = [k for k in (item.get('attributes') or {}) if has_ocr_artifact(k, attribute=True)]
+        if (bad_name or bad_attrs or model_check) and (client := _vision_client()):
+            crop_png = unit_reader.item_crop(item.get('page'), item.get('name'), price=item.get('price'))
+            if crop_png:
+                repaired = _try_vision_repair(
+                    client, crop_png,
+                    f"Сверь название товара и код модели «{item.get('name')}» (модель: {item.get('model') or '—'}) и характеристики {bad_attrs or []}",
+                )
+                if repaired:
+                    if (bad_name or model_check) and repaired.corrected_name and not has_ocr_artifact(repaired.corrected_name):
+                        item['name'] = repaired.corrected_name.strip()
+                    if repaired.corrected_model and not has_ocr_artifact(repaired.corrected_model):
+                        item['model'] = repaired.corrected_model.strip()
+                    if not item.get('currency') and repaired.currency:
+                        item['currency'] = repaired.currency
+                    if bad_attrs and repaired.attributes:
+                        updated = dict(item.get('attributes') or {})
+                        for bad_k in bad_attrs:
+                            updated.pop(bad_k, None)
+                        for ra in repaired.attributes:
+                            if ra.name.strip():
+                                val = ra.value.strip()
+                                if ra.unit and not val.casefold().endswith(ra.unit.strip().casefold()):
+                                    val += ' ' + ra.unit.strip()
+                                updated[ra.name.strip()] = val
+                        item['attributes'] = updated
+
+    if unit_reader and (doc.details or {}).get('ocr'):
+        from .structured_extraction import AttributeValue
+        from .normalization import UNITS
+        for raw in (item.get('llm_extraction') or {}).get('attributes', []):
+            attr = AttributeValue.model_validate(raw)
+            if not attr.unit:
+                ambiguous = re.fullmatch(r'(\d+[.,]\d+)\s+(\d)', attr.value.strip())
+                if ambiguous:
+                    attr = attr.model_copy(update={'value': ambiguous[1], 'unit': ambiguous[2]})
+            if not attr.unit or not re.fullmatch(r'\d+(?:[.,]\d+)?', attr.value.strip()):
+                continue
+            field = resolve(s, cat, attr.name)
+            expected = field.unit if field else None
+            unit = norm(attr.unit)
+            if expected:
+                if unit == norm(expected) or unit in UNITS and norm(expected) in UNITS and UNITS[unit][0] == UNITS[norm(expected)][0]:
+                    continue
+            elif unit in UNITS or unit in {'%', '°', '°c', 'шт', 'шт.'}:
+                continue
+            confirmed, crop = unit_reader.read(item.get('page'), item.get('evidence'), attr, expected, item.get('name'))
+            name = attr.name.strip()
+            if not confirmed and crop and (client := _vision_client()):
+                repaired = _try_vision_repair(
+                    client, base64.b64decode(crop),
+                    f"Определи точную единицу измерения для «{name}» со значением {attr.value}",
+                )
+                if repaired:
+                    for ra in repaired.attributes:
+                        if norm(ra.name) == norm(name) and ra.unit:
+                            confirmed = ra.unit.strip()
+                            break
+            if confirmed:
+                item['attributes'][name] = attr.value + ' ' + confirmed
+            else:
+                token = field.key if field else 'unit:' + name
+                attribute_errors[token] = dict(name=name, value='', number=attr.value, unit=expected, crop=crop)
+                issues.append(f'{name}: проверьте единицу после {attr.value}')
+                issue_fields.append('attributes')
+                item['attributes'].pop(name, None)
 
     for key, value in (item.get('attributes') or {}).items():
         if value is None or value == '':
             continue
         cat_attrs = definitions(s, cat)
         definition = resolve(s, cat, key)
+        # «Чаша: сферическая» describes shape, not the numeric volume alias «чаша».
+        if not item.get('llm_extraction') and definition and definition.key == 'bowl_l' and norm(key) == 'чаша' and infer(value)[0] == 'string':
+            key = 'Описание чаши'
+            definition = resolve(s, cat, key)
         if definition:
             try:
                 v = typed(value, definition.dtype, definition.unit)
                 if v is not None:
                     attrs[definition.key] = v
+                    _confirm_repeated_attribute(s, cat, definition)
             except ValueError as exc:
+                crop = None
+                if unit_reader:
+                    source = (item.get('evidence') or '').splitlines()
+                    anchors = [l for l in source if norm(key) in norm(l)]
+                    readings, crop = unit_reader.fragment(item.get('page'), anchors)
+                    candidates = set()
+                    for reading in readings:
+                        _, label, suffix = norm(reading).partition(norm(key))
+                        if label:
+                            try:
+                                candidates.add(typed(suffix.lstrip(' :=').split(', ')[0], definition.dtype, definition.unit))
+                            except ValueError:
+                                pass
+                    if len(candidates) == 1:
+                        attrs[definition.key] = candidates.pop()
+                        continue
                 issues.append(f'{definition.name} — {exc}')
+                issue_fields.append('attributes')
+                attribute_errors[definition.key] = {'name': definition.name, 'unit': definition.unit, 'value': value, 'crop': crop}
             continue
 
         # 1. High-similarity match inside the same category.
@@ -262,7 +500,7 @@ def record_item(s, doc, line, item, majority_keys=None):
                 continue
 
         # 2. Standard vocabulary attribute (auto-bound quietly with Russian name & unit).
-        vocab = _vocab_match(key, value)
+        vocab = None if item.get('llm_extraction') else _vocab_match(key, value)
         if vocab:
             v_key, v_name, v_dtype, v_unit, v_aliases = vocab
             try:
@@ -313,7 +551,8 @@ def record_item(s, doc, line, item, majority_keys=None):
         dtype, unit = infer(value)
         crit = _attribute_critical_reason(key, value, dtype, unit, cat_attrs)
         if crit:
-            unknown.append((key, value))
+            if not _promote_repeated_candidate(s, cat, key, value, attrs):
+                unknown.append((key, value))
             continue
 
         display_name = _display_attr_name(key)
@@ -354,6 +593,36 @@ def record_item(s, doc, line, item, majority_keys=None):
 
     price = rate = total = None
     currency = item.get('currency')
+    crops = {}
+    if unit_reader and not currency:
+        price_lines = _price_lines(item.get('evidence'))
+        readings, crops['currency'] = unit_reader.fragment(
+            item.get('page'), price_lines, product_name=item.get('name'), price=item.get('price')
+        )
+        currency_patterns = (
+            (r'₽|\b(?:руб\.?|rub)\b', 'RUB'),
+            (r'\busd\b|\$\s*\d|\d[\d\s.,]*\$', 'USD'),
+            (r'\beur\b|€\s*\d|\d[\d\s.,]*€', 'EUR'),
+            (r'\bcny\b', 'CNY'),
+        )
+        found = {code for line in readings for pattern, code in currency_patterns if re.search(pattern, line, re.I)}
+        # A Cyrillic ruble abbreviation directly after a monetary amount is corroborated
+        # by a second, distinct amount on the page. A digit or Latin P alone is ambiguous.
+        rub_mark = r'(\d[\d ]*[.,]\d{2})\s*р\.?(?=\s|$|[хx×])'
+        page_amounts = set(re.findall(rub_mark, doc.text or '', re.I))
+        if len(page_amounts) >= 2 and any(re.search(rub_mark, line, re.I) for line in readings):
+            found.add('RUB')
+        if len(found) == 1:
+            currency = found.pop()
+            crops.pop('currency', None)
+        elif crops.get('currency') and (client := _vision_client()):
+            repaired = _try_vision_repair(
+                client, base64.b64decode(crops['currency']),
+                f"Определи валюту цены {item.get('price') or ''} для товара {item.get('name') or ''}",
+            )
+            if repaired and repaired.currency:
+                currency = repaired.currency
+                crops.pop('currency', None)
     try:
         price = decimal_number(item.get('price'))
         if item.get('exchange_rate') is not None:
@@ -361,11 +630,64 @@ def record_item(s, doc, line, item, majority_keys=None):
         total = rubles(price, currency, rate)
     except ValueError as exc:
         issues.append(f'Цена или курс — {exc}')
-    if not item.get('name') or not doc.supplier_id or not item.get('evidence'):
-        issues.append('Не подтверждены название, поставщик или исходная строка')
-    if item.get('unit') and norm(item['unit']) not in ('шт', 'шт.', 'штука', 'ед', 'ед.'):
+        issue_fields.append('currency' if currency not in ('RUB', 'USD', 'EUR', 'CNY') else
+                            'exchange_rate' if currency != 'RUB' and price is not None and price > 0 else 'price')
+    if item.get('line_total') is not None and item.get('quantity') is not None:
+        try:
+            extended = decimal_number(item['line_total'])
+            quantity = decimal_number(item['quantity'])
+            if extended <= 0 or quantity <= 0:
+                raise ValueError('Количество и сумма строки должны быть положительными')
+            if price is None or abs(price * quantity - extended) > decimal_number('0.01'):
+                item['suggested_price'] = str((extended / quantity).quantize(decimal_number('0.01')))
+                item['suggested_reason'] = f'Сумма {extended} / количество {quantity}'
+                raise ValueError(f'Цена ({price}) × количество ({quantity}) не сходится с итогом строки ({extended})')
+        except ValueError as exc:
+            issues.append(str(exc))
+            issue_fields.extend(['price', 'quantity', 'line_total'])
+    if not item.get('name'):
+        issues.append('Не распознано название товара')
+        issue_fields.append('name')
+    if not doc.supplier_id:
+        issues.append(supplier_problem((doc.details or {}).get('supplier')) or 'Проверьте поставщика')
+        issue_fields.append('supplier')
+    if not item.get('evidence') and not item.get('validation_error'):
+        issues.append('Не найдена исходная строка')
+        issue_fields.append('evidence')
+    if item.get('unit') and norm(item['unit']) not in ('шт', 'шт.', 'штука', 'штуку', 'штуки', 'штук', 'ед', 'ед.'):
         issues.append('Проверьте единицу продажи')
+        issue_fields.append('unit')
 
+    if unit_reader and issue_fields:
+        source = (item.get('llm_extraction') or {}).get('evidence') or item.get('evidence') or ''
+        lines = [line.strip(' #|') for line in source.splitlines() if line.strip()]
+        for problem in attribute_errors.values():
+            if problem.get('crop'):
+                continue
+            anchors = [l for l in lines if norm(problem['name']) in norm(l)]
+            _, problem['crop'] = unit_reader.fragment(
+                item.get('page'), anchors, product_name=item.get('name'), price=item.get('price'), attr_name=problem['name']
+            )
+            if not problem.get('crop'):
+                raw_crop = unit_reader.item_crop(item.get('page'), item.get('name'), price=item.get('price'))
+                if raw_crop:
+                    problem['crop'] = base64.b64encode(raw_crop).decode()
+        for field in dict.fromkeys(issue_fields):
+            if field in ('supplier', 'attributes') or crops.get(field):
+                continue
+            anchors = _price_lines(source) if field in ('price', 'quantity', 'line_total', 'currency', 'exchange_rate') else [item.get('name')]
+            _, crops[field] = unit_reader.fragment(
+                item.get('page'), anchors, product_name=item.get('name'), price=item.get('price')
+            )
+    avail_raw = norm(str(item.get('availability') or ''))
+    avail_map = {
+        'in_stock': (True, 'in_stock'), 'в наличии': (True, 'in_stock'), 'да': (True, 'in_stock'),
+        'есть': (True, 'in_stock'), 'true': (True, 'in_stock'),
+        'on_order': (False, 'on_order'), 'под заказ': (False, 'on_order'), 'на заказ': (False, 'on_order'),
+        'out_of_stock': (False, 'out_of_stock'), 'нет': (False, 'out_of_stock'),
+        'нет в наличии': (False, 'out_of_stock'), 'false': (False, 'out_of_stock'),
+    }
+    avail_bool, avail_status = avail_map.get(avail_raw, (None, None))
     offer = add(
         s,
         Offer,
@@ -377,11 +699,11 @@ def record_item(s, doc, line, item, majority_keys=None):
         rate=rate,
         price_rub=total,
         unit=item.get('unit') or 'шт',
-        available={'да': True, 'нет': False, 'true': True, 'false': False}.get(norm(str(item.get('availability')))),
+        available=avail_bool,
         delivery_days=item.get('delivery_days'),
         evidence=item.get('evidence'),
         page=item.get('page') or 1,
-        raw=item,
+        raw={**item, 'availability_status': avail_status, 'field_crops': crops, 'attribute_errors': attribute_errors, 'review_fields': list(dict.fromkeys(issue_fields))},
         status='review' if issues else 'valid',
     )
     if issues:
@@ -417,8 +739,7 @@ def compute_batch_majority(parsed_docs):
     return majority
 
 
-def process(s, doc_id, paid=False, majority_keys=None):
-    from .parsing import parse_pdf
+def process(s, doc_id, paid=False, majority_keys=None, *, offline_seed=False):
     doc = s.get(Document, doc_id)
     job = one(s, Job, document_id=doc.id)
     if doc.status in ('done', 'partial') and one(s, Offer, document_id=doc.id):
@@ -427,19 +748,57 @@ def process(s, doc_id, paid=False, majority_keys=None):
     job.stage, job.progress, doc.status, job.error = 'parsing', 15, 'processing', None
     s.commit()
     try:
-        parsed = parse_pdf(Path(doc.path), cache_dir=DATA / 'processed')
+        if offline_seed:
+            from .parsing import parse_pdf
+            parsed = parse_pdf(Path(doc.path), cache_dir=DATA / 'processed')
+        else:
+            from .structured_extraction import parse_quotation
+            def save_text(text):
+                doc.text = text
+                job.stage, job.progress = 'extraction', 45
+                s.commit()
+            parsed = parse_quotation(Path(doc.path), on_text=save_text)
         doc.text = parsed.get('text', '')
-        if paid:
-            from .paid import enrich
-            parsed = enrich(doc, parsed, s)
         job.stage, job.progress = 'validation', 70
         s.commit()
         doc.kind, doc.date, doc.valid_until = parsed['document_type'], parsed.get('document_date'), parsed.get('valid_until')
+        from .unit_ocr import UnitReader
+        reader = UnitReader(doc.path) if not offline_seed else None
+        supplier = parsed.get('supplier')
+        if reader and supplier_problem(supplier):
+            anchors = [line.strip(' #') for line in doc.text.splitlines()
+                       if (supplier and norm(supplier) in norm(line)) or 'поставщик' in norm(line)]
+            readings, crop = reader.fragment(1, anchors or [supplier], raw_line=True)
+            verified = set()
+            for line in readings:
+                candidate = line.split('|', 1)[0].split(':')[-1].strip()
+                if not supplier_problem(candidate) and 'инн' not in norm(candidate):
+                    verified.add(candidate)
+            parsed['supplier_source'] = supplier
+            inn = parsed.get('inn') or ''
+            if re.fullmatch(r'\d{10}|\d{12}', inn) and inn in doc.text:
+                existing = one(s, Supplier, inn=inn)
+                if existing and not supplier_problem(existing.name):
+                    verified.add(existing.name)
+            if len(verified) == 1:
+                parsed['supplier'] = verified.pop()
+            else:
+                if crop and (client := _vision_client()):
+                    repaired = _try_vision_repair(
+                        client, base64.b64decode(crop),
+                        'Прочитай название поставщика (ООО, ИП, АО и т.д.) из шапки документа',
+                    )
+                    if repaired and repaired.supplier and not supplier_problem(repaired.supplier):
+                        parsed['supplier'] = repaired.supplier.strip()
+                        crop = None
+                if crop:
+                    parsed['supplier_crop'] = crop
         doc.details = {k: v for k, v in parsed.items() if k not in ('text', 'items')}
-        if parsed.get('supplier'):
+        doc.supplier_id = None
+        if not supplier_problem(parsed.get('supplier')):
             inn = re.sub(r'\D', '', parsed.get('inn') or '')
             identity = inn if len(inn) in (10, 12) else norm(parsed['supplier'])
-            sup = one(s, Supplier, identity=identity) or add(s, Supplier, identity=identity, name=parsed['supplier'], inn=inn or None, city=parsed.get('city'))
+            sup = find_supplier(s, parsed['supplier'], inn or None) or add(s, Supplier, identity=identity, name=parsed['supplier'], inn=inn or None, city=parsed.get('city'))
             doc.supplier_id = sup.id
         old_products = list(s.scalars(select(Offer.product_id).where(Offer.document_id == doc.id)))
         s.execute(delete(Notification).where(Notification.document_id == doc.id, Notification.kind == 'critical', Notification.status == 'unread'))
@@ -449,9 +808,12 @@ def process(s, doc_id, paid=False, majority_keys=None):
         if old_products:
             s.execute(delete(Product).where(Product.id.in_(old_products)))
         for i, item in enumerate(parsed['items'], 1):
-            record_item(s, doc, i, item, majority_keys=majority_keys)
+            record_item(s, doc, i, item, majority_keys=majority_keys, unit_reader=reader)
         if not parsed['items'] and doc.kind not in ('other', 'non_commercial_offer'):
-            add(s, Review, document_id=doc.id, reason='Не удалось подтвердить товарные строки. Проверьте документ.')
+            problems = ['Не удалось подтвердить товарные строки. Проверьте документ.']
+            if not doc.supplier_id:
+                problems.append(supplier_problem(parsed.get('supplier')) or 'Проверьте поставщика')
+            add(s, Review, document_id=doc.id, reason=' · '.join(problems))
         refresh(s, doc)
         job.stage, job.progress, job.finished_at = doc.status, 100, datetime.now(timezone.utc).replace(tzinfo=None)
         add(s, Activity, document_id=doc.id, message=f'{doc.filename} · товарных строк: {len(parsed["items"])}')

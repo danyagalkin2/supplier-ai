@@ -145,3 +145,18 @@ def test_remote_enrichment_is_row_bound_and_redacted(monkeypatch):
     assert row["price"] is None and row["validation_error"]
     with pytest.raises(LLMError, match="граница"):
         paid.excerpts({"items": [{**local, "evidence": "Неопределённая строка без цены"}]})
+
+
+def test_application_retries_timeout_and_keeps_reservation(tmp_path, monkeypatch):
+    outcomes = [False, True]
+    def handle(request):
+        if not outcomes.pop(0):
+            raise httpx.ReadTimeout("timeout", request=request)
+        return ok(request)
+    monkeypatch.setattr("backend.app.llm.time.sleep", lambda _: None)
+    client = create(tmp_path, handle)
+    from backend.app.llm import EXTRACTION
+    assert client.structured("extraction","doc","text","1","full-document-v1:application-v1","extract",EXTRACTION) == {"items":[]}
+    assert not outcomes
+    assert Decimal(client.status()["reserved_usd"]) > 0
+    assert Decimal(client.status()["spent_usd"]) == Decimal("0.0005")

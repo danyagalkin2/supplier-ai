@@ -108,7 +108,7 @@ def typed(value, dtype, unit=None):
     if value is None or value == '':
         return None
     if dtype == 'boolean':
-        lookup = {'да':True,'нет':False,'true':True,'false':False}
+        lookup = {'да':True,'есть':True,'нет':False,'true':True,'false':False}
         if str(value).lower() not in lookup:
             raise ValueError('Ожидается логическое значение')
         return lookup[str(value).lower()]
@@ -132,7 +132,7 @@ def infer(value):
     if isinstance(value, bool):
         return 'boolean', None
     s = str(value).strip()
-    if s.lower() in ('да', 'нет', 'true', 'false'):
+    if s.lower() in ('да', 'есть', 'нет', 'true', 'false'):
         return 'boolean', None
     match = re.fullmatch(r'\s*-?[\d\s.,]+\s*([а-яА-ЯёЁa-zA-Z/]+)?\s*', s)
     if match:

@@ -26,12 +26,12 @@ type NotificationRow = {
 };
 type SchemaData = { categories: Category[]; candidates: Candidate[]; notifications?: NotificationRow[] };
 type Review = { id: number; document_id: number; offer_id?: number; filename: string; reason: string;
-  evidence?: string; scanned_text?: string; ocr?: boolean; doc_date?: string; page?: number; name?: string;
+  evidence?: string; scanned_text?: string; ocr?: boolean; doc_date?: string; page?: number; name?: string; category?: string;
   price?: string; currency?: string; exchange_rate?: string; suggested_price?: string | null; suggested_reason?: string | null;
-  supplier?: string; supplier_known?: boolean; suppliers?: string[] };
+  supplier?: string; quantity?:string; line_total?:string; category_id?:number; field_crops?:Record<string,string>; supplier_known?: boolean; suppliers?: string[]; unit?: string; attribute_errors?:Record<string,{name:string;unit?:string;number?:string;crop?:string;value:unknown}>; review_fields?: string[] };
 
 const states: Record<string,string> = {
-  new:'Загружен', queued:'В очереди', pending:'На согласовании', parsing:'Распознавание',
+  new:'Загружен', queued:'В очереди', pending:'На согласовании', parsing:'Распознавание', extraction:'Извлечение Gemini',
   processing:'Обработка', validation:'Проверка данных', done:'Обработан', partial:'Частично',
   valid:'Проверено', error:'Ошибка', failed:'Ошибка', review:'Требует проверки',
   rejected:'Отклонено', active:'Утверждено', approved:'Утверждено',
@@ -87,7 +87,7 @@ function DocumentDetail({doc,onChange}:{doc:DocumentRow;onChange:()=>Promise<voi
   useEffect(()=>{void detail.reload();},[doc.status,doc.items,detail.reload]);
   async function retry(){
     setError('');setBusy(true);
-    try{await api('/api/documents/'+doc.id+'/retry?paid=false',{method:'POST'});await onChange();await detail.reload();}
+    try{await api('/api/documents/'+doc.id+'/retry',{method:'POST'});await onChange();await detail.reload();}
     catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   return <section className="panel op-detail">
@@ -109,7 +109,7 @@ function DocumentDetail({doc,onChange}:{doc:DocumentRow;onChange:()=>Promise<voi
         <PdfLink id={doc.id} page={item.page}/>
       </details>)}</div>}
     <div className="op-footer"><PdfLink id={doc.id}/>
-      {!['processing','queued','new'].includes(doc.status)&&<button className="btn" disabled={busy||(doc.attempts??0)>=4} onClick={retry}><RefreshCw size={15}/> Повторить локально</button>}</div>
+      {!['processing','queued','new'].includes(doc.status)&&<button className="btn" disabled={busy||(doc.attempts??0)>=4} onClick={retry}><RefreshCw size={15}/> Повторить обработку</button>}</div>
   </section>;
 }
 
@@ -243,7 +243,8 @@ function PendingCategoryCard({c,categories,save,busy}:{c:Category;categories:Cat
 
 export function Schema(){
   const {data,error,reload}=useResource<SchemaData>('/api/schema');
-  const [tab,setTab]=useState('registry'),[selected,setSelected]=useState<number|null>(null),[q,setQ]=useState('');
+  const [target]=useState(()=>new URLSearchParams(location.hash.split('?')[1]));
+  const [tab,setTab]=useState('registry'),[selected,setSelected]=useState<number|null>(Number(target.get('category'))||null),[q,setQ]=useState('');
   const [failure,setFailure]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
   const [editingCat,setEditingCat]=useState(false),[catName,setCatName]=useState(''),[mergeCat,setMergeCat]=useState('');
   const [editingAttr,setEditingAttr]=useState<Attribute|null>(null),[attrForm,setAttrForm]=useState({name:'',dtype:'string',unit:'',mergeTo:''});
@@ -253,6 +254,7 @@ export function Schema(){
   const visible=cats.filter(c=>c.name.toLocaleLowerCase().includes(q.toLocaleLowerCase()));
   const cat=visible.find(c=>c.id===selected)||visible[0];
   useEffect(()=>{if(cat){setCatName(cat.name);setMergeCat('');setEditingCat(false);setEditingAttr(null);}},[cat?.id,cat?.name]);
+  useEffect(()=>{const row=document.getElementById('attribute-'+target.get('attribute'));if(row){row.scrollIntoView({block:'center'});row.animate([{backgroundColor:'#ffe4a3'},{backgroundColor:'transparent'}],{duration:2400});}},[cat?.id,target]);
   const unreadCat=notifications.some(n=>n.category_id===cat?.id);
   const inboxCount=notifications.length+pending.length+candidates.length;
   return <div className="op-workspace"><div className="op-tabs">
@@ -298,7 +300,7 @@ export function Schema(){
         </div>}
       </div>}
       <div className="op-tablewrap"><table><thead><tr><th>Характеристика</th><th>Тип</th><th>Ед.</th><th></th></tr></thead><tbody>
-      {cat.attributes?.map(a=><tr key={a.key}><td><b>{a.name}</b><small>{a.key}</small>{!!a.aliases?.length&&<small>{a.aliases.join(', ')}</small>}</td><td>{types[a.dtype]||a.dtype}</td><td>{a.unit||'—'}</td>
+      {cat.attributes?.map(a=><tr key={a.key} id={'attribute-'+a.key}><td><b>{a.name}</b><small>{a.key}</small>{!!a.aliases?.length&&<small>{a.aliases.join(', ')}</small>}</td><td>{types[a.dtype]||a.dtype}</td><td>{a.unit||'—'}</td>
         <td><button type="button" className="op-textbtn" onClick={()=>{setEditingAttr(a);setAttrForm({name:a.name,dtype:a.dtype,unit:a.unit||'',mergeTo:''});}}>Изменить</button></td></tr>)}</tbody></table></div>
       {!cat.attributes?.length&&<Empty>Характеристик пока нет</Empty>}</>:<Empty>Выберите категорию</Empty>}</section></div>:
       <section className="panel op-detail"><div className="op-listhead"><h3>Уведомления и критическая проверка</h3>
@@ -311,24 +313,33 @@ export function Schema(){
 }
 
 function Correction({review,onChange}:{review:Review;onChange:()=>Promise<void>}){
-  const [fields,setFields]=useState({name:review.name||'',supplier:review.supplier||'',price:review.price??'',currency:review.currency||'RUB',exchange_rate:review.exchange_rate??''});
+  const [fields,setFields]=useState({name:review.name||'',quantity:review.quantity||'',line_total:review.line_total||'',supplier:review.supplier_known ? review.supplier||'' : '',price:review.price??'',currency:review.currency||(review.offer_id?'':'RUB'),exchange_rate:review.exchange_rate??'',unit:review.unit||'шт',evidence:review.evidence||''});
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[view,setView]=useState<'evidence'|'scan'|'pdf'>('evidence');
   function update(key:keyof typeof fields,value:string){setFields(prev=>({...prev,[key]:value}));}
+  const [attributes,setAttributes]=useState<Record<string,string>>(Object.fromEntries(Object.entries(review.attribute_errors||{}).map(([k,v])=>[k,String(v.value??'')])));
   async function submit(action:'approve'|'reject', overridePrice?:string){
     setBusy(true);setError('');
     const nextPrice = overridePrice ?? fields.price;
-    const data=action==='reject'?{action}:{action,...fields,price:String(nextPrice).replace(',','.'),exchange_rate:fields.currency==='RUB'?undefined:String(fields.exchange_rate).replace(',','.')};
+    const changed = Object.fromEntries(Object.entries(fields).filter(([k])=>needs(k)));
+    if(needs('price')) changed.price = String(nextPrice).replace(',','.');
+    if(fields.currency && fields.currency!=='RUB' && (needs('exchange_rate')||needs('currency'))) changed.exchange_rate=fields.exchange_rate.replace(',','.');
+    const data=action==='reject'?{action}:{action,...changed,attributes};
     try{await api('/api/reviews/'+review.id,post(data));await onChange();}
     catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   async function retry(){
     setBusy(true);setError('');
-    try{await api('/api/documents/'+review.document_id+'/retry?paid=false',{method:'POST'});await onChange();}
+    try{await api('/api/documents/'+review.document_id+'/retry',{method:'POST'});await onChange();}
     catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   const save=(e:FormEvent)=>{e.preventDefault();void submit('approve');};
-  const supplierListId = 'suppliers-' + review.id;
-  const suggestions = (review.suppliers||[]).filter(s=>s!==fields.supplier).slice(0,8);
+  const suppliers = review.suppliers || [];
+  const [newSupplier,setNewSupplier]=useState(false);
+  const needs = (field:string) => (review.review_fields||[]).includes(field);
+  const label = (field:string, title:string) => <>{title}{needs(field)&&<span className="op-field-warning"> · проверьте</span>}</>;
+  const fragment = (field:string, crop?:string) => crop
+    ? <img className="op-field-crop" src={'data:image/png;base64,'+crop} alt={'Фрагмент документа · '+field}/>
+    : <a className="op-textbtn" href={pdf(review.document_id,field==='Поставщик'?1:review.page)} target="_blank" rel="noreferrer">Сверить со страницей PDF</a>;
   return <section className="panel op-detail"><div className="op-listhead"><h3>{review.offer_id?'Проверка предложения':'Проверка документа'}</h3><PdfLink id={review.document_id} page={review.page}/></div>
     <div className="op-reason"><AlertCircle size={17}/><span><b>Что не прошло проверку:</b> {review.reason}</span></div>
     {review.suggested_price&&<div className="op-notice op-inline" style={{justifyContent:'space-between'}}>
@@ -336,36 +347,39 @@ function Correction({review,onChange}:{review:Review;onChange:()=>Promise<void>}
       <button type="button" className="btn primary" disabled={busy} onClick={()=>{
         const sp = review.suggested_price!;
         update('price', sp);
-        if(fields.name.trim() && fields.supplier.trim()) void submit('approve', sp);
-      }}>Принять {currencyFmt(review.suggested_price,fields.currency)}</button>
+
+      }}>Подставить {currencyFmt(review.suggested_price,fields.currency)}</button>
     </div>}
     <div className="op-facts">
+      <div className="op-fact-wide"><small>Товар в проверке</small><strong>{review.name||'Не распознан'}</strong>{review.category&&<span className="op-fact-sub">{review.category}</span>}</div>
       <div><small>Распознавание</small><strong>{review.ocr?'Скан (OCR)':'Текстовый PDF'}</strong></div>
       <div><small>Поставщик в документе</small><strong>{review.supplier||'Не распознан'}</strong></div>
       <div><small>Дата КП</small><strong>{review.doc_date||'Не указана'}</strong></div>
     </div>
     <div className="op-evidence">
       <div className="op-tabs">
-        <button type="button" className={view==='evidence'?'selected':''} onClick={()=>setView('evidence')}>Фрагмент строки</button>
+        <button type="button" className={view==='evidence'?'selected':''} onClick={()=>setView('evidence')}>Строка в документе</button>
         <button type="button" className={view==='scan'?'selected':''} onClick={()=>setView('scan')}>Всё распознанное</button>
         <button type="button" className={view==='pdf'?'selected':''} onClick={()=>setView('pdf')}>Оригинал PDF</button>
       </div>
       {view==='pdf'?<iframe className="op-pdf" title="Исходная страница" src={pdf(review.document_id,review.page)}/>:
-        view==='scan'?<blockquote>{review.scanned_text||'Распознанный текст пуст. Откройте оригинал PDF.'}</blockquote>:
-        <blockquote>{review.evidence||'Фрагмент не извлечён. Откройте «Всё распознанное» или оригинал PDF.'}</blockquote>}
+        view==='scan'?<div><blockquote onMouseUp={()=>{const selection=window.getSelection()?.toString().trim();if(needs('evidence')&&selection&&review.scanned_text?.includes(selection))update('evidence',selection);}}>{review.scanned_text||'Распознанный текст пуст. Откройте оригинал PDF.'}</blockquote>{needs('evidence')&&<small>Выделите строку с товаром и ценой мышкой, чтобы подставить её в проверку.</small>}</div>:
+        <blockquote>{review.evidence||'Строка не сопоставилась автоматически. Откройте «Всё распознанное» или «Оригинал PDF».'}</blockquote>}
     </div>
     <form onSubmit={save}><div className="op-formgrid">
-    <label>Наименование<input value={fields.name} onChange={e=>update('name',e.target.value)} placeholder="Название и модель товара" required/></label>
-    <label>Поставщик<input list={supplierListId} value={fields.supplier} onChange={e=>update('supplier',e.target.value)} placeholder="Выберите из списка или введите" required/>
-      <datalist id={supplierListId}>{(review.suppliers||[]).map(s=><option key={s} value={s}/>)}</datalist>
-    </label>
-    <label>Цена за единицу<input inputMode="decimal" value={fields.price} onChange={e=>update('price',e.target.value)} placeholder="Например, 3420.00" required/></label>
-    <label>Валюта<select value={fields.currency} onChange={e=>update('currency',e.target.value)}>{['RUB','USD','EUR','CNY'].map(c=><option key={c}>{c}</option>)}</select></label>
-    {fields.currency!=='RUB'&&<label>Курс из документа<input inputMode="decimal" value={fields.exchange_rate} onChange={e=>update('exchange_rate',e.target.value)} required/></label>}</div>
-    {!review.supplier_known&&suggestions.length>0&&<div className="op-inline" style={{marginBottom:12}}>
-      <small>Известные поставщики:</small>
-      {suggestions.slice(0,4).map(s=><button type="button" key={s} className="op-textbtn" onClick={()=>update('supplier',s)}>{s}</button>)}
-    </div>}
+    {needs('name')&&<label className={review.field_crops?.name?'op-field-has-crop':''}>{label('name','Наименование')}{fragment('Наименование',review.field_crops?.name)}<input value={fields.name} onChange={e=>update('name',e.target.value)} placeholder="Название и модель товара" required/></label>}
+    {needs('supplier')&&<label className={review.field_crops?.supplier?'op-field-has-crop':''}>{label('supplier','Поставщик')}{fragment('Поставщик',review.field_crops?.supplier)}<select value={newSupplier ? '__new__' : fields.supplier} onChange={e=>{if(e.target.value==='__new__'){setNewSupplier(true);update('supplier','');}else{setNewSupplier(false);update('supplier',e.target.value);}}} required>
+      <option value="">Выберите поставщика</option>{suppliers.map(s=><option key={s} value={s}>{s}</option>)}<option value="__new__">Другой поставщик…</option>
+    </select></label>}
+    {newSupplier&&<label>Название поставщика<input value={fields.supplier} onChange={e=>update('supplier',e.target.value)} placeholder="Введите название" required/></label>}
+    {needs('quantity')&&<label className={review.field_crops?.quantity?'op-field-has-crop':''}>Количество{fragment('Количество',review.field_crops?.quantity)}<input required inputMode="decimal" value={fields.quantity} onChange={e=>update('quantity',e.target.value)}/></label>}
+    {needs('line_total')&&<label className={review.field_crops?.line_total?'op-field-has-crop':''}>Сумма строки{fragment('Сумма строки',review.field_crops?.line_total)}<input required inputMode="decimal" value={fields.line_total} onChange={e=>update('line_total',e.target.value)}/></label>}
+    {needs('price')&&<label className={review.field_crops?.price?'op-field-has-crop':''}>{label('price','Цена за единицу')}{fragment('Цена за единицу',review.field_crops?.price)}<input inputMode="decimal" value={fields.price} onChange={e=>update('price',e.target.value)} placeholder="Например, 3420.00" required/></label>}
+    {needs('currency')&&<label className={review.field_crops?.currency?'op-field-has-crop':''}>{label('currency','Валюта')}{fragment('Валюта',review.field_crops?.currency)}<select required value={fields.currency} onChange={e=>update('currency',e.target.value)}><option value="">Выберите валюту</option>{['RUB','USD','EUR','CNY'].map(c=><option key={c}>{c}</option>)}</select></label>}
+    {fields.currency && fields.currency!=='RUB'&&(needs('exchange_rate')||needs('currency'))&&<label className={review.field_crops?.exchange_rate?'op-field-has-crop':''}>{label('exchange_rate','Курс из документа')}{fragment('Курс из документа',review.field_crops?.exchange_rate)}<input inputMode="decimal" value={fields.exchange_rate} onChange={e=>update('exchange_rate',e.target.value)} required/></label>}
+    {needs('unit')&&<label className={review.field_crops?.unit?'op-field-has-crop':''}>{label('unit','Единица продажи')}{fragment('Единица продажи',review.field_crops?.unit)}<input value={fields.unit} onChange={e=>update('unit',e.target.value)} required/></label>}
+    {needs('evidence')&&<label className="op-evidence-field">{label('evidence','Строка с товаром и ценой')}{fragment('Строка с товаром и ценой',review.field_crops?.evidence)}<textarea value={fields.evidence} onChange={e=>update('evidence',e.target.value)} placeholder="Выделите нужную строку на вкладке «Всё распознанное» или скопируйте её сюда" required/></label>}</div>
+    {Object.entries(review.attribute_errors||{}).map(([key,attr])=><label className="op-attr-correction" key={key}>{attr.number ? 'Единица измерения · '+attr.name+' · '+attr.number : attr.name}{review.category_id&&!key.startsWith('unit:')&&<a href={'#schema?category='+review.category_id+'&attribute='+encodeURIComponent(key)}>Открыть характеристику</a>}{fragment(attr.name,attr.crop)}{attr.unit?' ('+attr.unit+')':''}<input required value={attributes[key]||''} onChange={e=>setAttributes({...attributes,[key]:e.target.value})}/></label>)}
     <Notice error>{error}</Notice><div className="op-actions"><button className="btn primary" disabled={busy}>Сохранить и утвердить</button>
     {!review.offer_id&&<button type="button" className="btn" disabled={busy} onClick={()=>void retry()}>Повторить извлечение</button>}
     <button type="button" className="btn" disabled={busy} onClick={()=>void submit('reject')}>{review.offer_id?'Отклонить':'Отклонить документ'}</button></div></form>

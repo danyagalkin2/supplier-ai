@@ -6,7 +6,7 @@ import pytest
 
 from backend.app.files import check_pdf
 from backend.app.normalization import canonical
-from backend.app.parsing import _clean_ocr_text, _split_inline_items, parse_page, parse_pdf
+from backend.app.parsing import _clean_ocr_text, _split_inline_items, extract_supplier, parse_page, parse_pdf
 from scripts.prepare_data import extract_archive
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,3 +70,16 @@ def test_ocr_homoglyphs_and_inline_paragraph_splitting():
     rows = parse_page(inline, "Чайники электрические", 1)
     assert len(rows) == 2
     assert [(r["brand"], r["price"]) for r in rows] == [("Philips", "3420.00"), ("Electrolux", "2990.00")]
+
+
+def test_supplier_does_not_capture_inn_from_next_line():
+    assert extract_supplier("Поставщик: \nИНН: 1234567890\nАО «Пример»\n") == "АО «Пример»"
+    assert extract_supplier("Поставщик: ИНН 1234567890\n") is None
+    assert extract_supplier("Поставщик: ООО «Тест» ИНН 1234567890") == "ООО «Тест»"
+    assert extract_supplier("ПАО «Компания»\nИНН: 1234567890") == "ПАО «Компания»"
+
+
+def test_mismatch_explains_why_price_needs_review():
+    row, = parse_page("2 | Микроволновая печь Bosch FFLO20MSO 7 475.00 20% 1 495.00 3 970.00 3 26 910.00", None, 1)
+    assert "расходится" in row["validation_error"]
+    assert row["suggested_price"] == "8970.00"

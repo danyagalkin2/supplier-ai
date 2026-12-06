@@ -19,10 +19,10 @@ from .catalog import attribute_labels_map, offers_stmt, run_filters, search, ser
 from .db import (DATA,ROOT, Activity,Attribute,Candidate,Category,Document,Job,Notification,Offer,Product,
                  Review,SessionLocal,Supplier)
 from .files import MAX_BYTES,store_upload
-from .ingest import definitions,one,process_batch,register
+from .ingest import supplier_problem,definitions,notification_visible,one,process_batch,register
 from .llm import LLMClient,LLMError
 from .normalization import infer,norm,stem_tokens
-from .review import acknowledge_notifications,attribute_decision,candidate_decision,category_decision,review_decision
+from .review import review_attributes,acknowledge_notifications,attribute_decision,candidate_decision,category_decision,review_decision
 
 write_lock=threading.RLock()
 worker_lock=threading.Lock()
@@ -94,11 +94,15 @@ class Decision(BaseModel):
     name:str|None=Field(default=None,max_length=200)
     key:str|None=Field(default=None,max_length=80)
     dtype:str|None=None
-    unit:str|None=Field(default=None,max_length=30)
+    quantity:str|None=None
+    line_total:str|None=None
     price:str|float|None=None
     currency:str|None=None
     exchange_rate:str|float|None=None
     supplier:str|None=Field(default=None,max_length=200)
+    unit:str|None=Field(default=None,max_length=50)
+    attributes:dict[str,str]=Field(default_factory=dict)
+    evidence:str|None=Field(default=None,max_length=10000)
 
 
 @app.post('/api/login')
@@ -130,7 +134,7 @@ def dashboard(s=Depends(session)):
     stats.update(done=count(Document,Document.status=='done'),categories=count(Category,Category.status=='active'),
                  attributes=count(Attribute),valid=count(Offer,Offer.status=='valid'),reviews=count(Review,Review.status=='pending'),
                  candidates=count(Candidate,Candidate.status=='pending'),
-                 notifications=count(Notification,Notification.status=='unread'),
+                 notifications=sum(notification_visible(s,n) for n in s.scalars(select(Notification).where(Notification.status=='unread'))),
                  errors=count(Document,Document.status.in_(['error','partial','review'])))
     cats=s.execute(select(Category.name,func.count(Offer.id)).join(Product,Product.category_id==Category.id).join(
         Offer,Offer.product_id==Product.id).group_by(Category.name).order_by(func.count(Offer.id).desc())).all()
@@ -259,6 +263,8 @@ def schema(s=Depends(session)):
                 entry['values'].append(c.value)
     notes=[]
     for n in s.scalars(select(Notification).where(Notification.status=='unread').order_by(Notification.id.desc())):
+        if not notification_visible(s,n):
+            continue
         cat=s.get(Category,n.category_id) if n.category_id else None
         attr=s.get(Attribute,n.attribute_id) if n.attribute_id else None
         doc=s.get(Document,n.document_id) if n.document_id else None
@@ -314,22 +320,29 @@ def decide_candidate(id:int,data:Decision,s=Depends(session)):
 
 @router.get('/reviews')
 def reviews(s=Depends(session)):
-    rows=s.execute(select(Review,Document,Offer,Product,Supplier).join(Document,Document.id==Review.document_id)
+    rows=s.execute(select(Review,Document,Offer,Product,Category,Supplier).join(Document,Document.id==Review.document_id)
         .outerjoin(Offer,Offer.id==Review.offer_id).outerjoin(Product,Product.id==Offer.product_id)
+        .outerjoin(Category,Category.id==Product.category_id)
         .outerjoin(Supplier,Supplier.id==Document.supplier_id).where(Review.status=='pending').order_by(Review.id.desc()))
-    known_suppliers=list(s.scalars(select(Supplier.name).order_by(Supplier.name)))
+    known_suppliers=list(dict.fromkeys(s.scalars(select(Supplier.name).order_by(Supplier.name))))
     return [dict(
         id=r.id,document_id=d.id,filename=d.filename,offer_id=r.offer_id,reason=r.reason,
         evidence=o.evidence if o else (d.text or '')[:2000],scanned_text=d.text or '',
         ocr=bool((d.details or {}).get('ocr')),doc_date=d.date,
-        page=o.page if o else 1,name=p.name if p else None,
+        page=o.page if o else 1,name=p.name if p else None,category=cat.name if cat else None,
         price=str(o.price) if o and o.price is not None else None,currency=o.currency if o else 'RUB',
         exchange_rate=str(o.rate) if o and o.rate else None,
+        quantity=(o.raw or {}).get('quantity') if o else None,
+        line_total=(o.raw or {}).get('line_total') if o else None,
         suggested_price=(o.raw or {}).get('suggested_price') if o else None,
         suggested_reason=(o.raw or {}).get('suggested_reason') if o else None,
+        attribute_errors=review_attributes(s,o,p,r.reason) if o else {},
+        review_fields=(o.raw or {}).get('review_fields', []) if o else (['name', 'price'] + (['supplier'] if not d.supplier_id else [])),
+        unit=o.unit if o else None,
         supplier=sup.name if sup else ((d.details or {}).get('supplier') or None),
-        supplier_known=bool(sup),suppliers=known_suppliers,
-    ) for r,d,o,p,sup in rows]
+        supplier_known=bool(sup),suppliers=[name for name in known_suppliers if not supplier_problem(name)],category_id=p.category_id if p else None,
+        field_crops={**((o.raw or {}).get("field_crops", {}) if o else {}), "supplier": (d.details or {}).get("supplier_crop")},
+    ) for r,d,o,p,cat,sup in rows]
 
 
 @router.post('/reviews/{id}')

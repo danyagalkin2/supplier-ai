@@ -1,6 +1,7 @@
 """Bounded OpenRouter access. The spend ledger lives outside the resettable catalog."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -110,7 +111,7 @@ class LLMClient:
                 "requests": row["requests"], "prompt_tokens": row["prompt"],
                 "completion_tokens": row["completion"]}
 
-    def _reserve(self, key, model, task, ceiling):
+    def _reserve(self, key, model, task, ceiling, *, recover=False):
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             cached = db.execute("SELECT payload, cost, prompt, completion FROM calls WHERE cache_key=? AND state='cached'",
@@ -121,14 +122,12 @@ class LLMClient:
                 return None, json.loads(cached["payload"])
             if not self.config.get("OPENROUTER_API_KEY"):
                 raise LLMError("Задайте OPENROUTER_API_KEY для платного извлечения.")
+            db.execute("UPDATE calls SET state='unknown' WHERE state='sending' AND started < ?", (time.time() - 600,))
             attempts = db.execute("SELECT state FROM calls WHERE cache_key=?", (key,)).fetchall()
-            if any(row[0] in ("sending", "unknown") for row in attempts):
+            if any(row[0] == "sending" or (row[0] == "unknown" and not recover) for row in attempts):
                 raise BudgetStop("Для документа есть запрос без подтверждённого результата. Резерв сохранён.")
-            if len(attempts) >= 1 + self.retries:
+            if len(attempts) >= 1 + (max(1, self.retries) if recover else self.retries):
                 raise LLMError("Достигнут лимит попыток для этой версии запроса.")
-            # Stale reservations remain charged at the full bound after a process crash.
-            db.execute("UPDATE calls SET state='unknown' WHERE state='sending' AND started < ?",
-                       (time.time() - 600,))
             if db.execute("SELECT 1 FROM calls WHERE state='sending' LIMIT 1").fetchone():
                 raise LLMError("Выполняется другой платный запрос. Повторите позже.")
             committed = db.execute("SELECT coalesce(sum(cost+held),0) FROM calls").fetchone()[0]
@@ -156,24 +155,40 @@ class LLMClient:
         return PROVIDER, INPUT_RATE, OUTPUT_RATE
 
     def _ceiling(self, payload, input_rate, output_rate):
-        return nano(estimated_cost(CONTEXT, MAX_OUTPUT))
+        msgs = payload.get("messages") or []
+        is_vision = any(isinstance(m.get("content"), list) for m in msgs)
+        input_tokens = 4096 if is_vision else CONTEXT
+        return nano(estimated_cost(input_tokens, MAX_OUTPUT))
 
     def structured(self, task, source_hash, text, schema_version, prompt_version, instruction, schema):
+        if not text.strip() or len(text.encode()) > 100_000:
+            raise LLMError("Для запроса нужен текст объёмом до 100 КБ.")
+        return self._run_structured(task, source_hash, schema_version, prompt_version, instruction, text, schema)
+
+    def vision_structured(self, task, source_hash, user_text, image_png, schema_version, prompt_version, instruction, schema):
+        """Send a small cropped image + text prompt through the same budget-guarded JSON schema pipeline."""
+        if not image_png or len(image_png) > 2_000_000:
+            raise LLMError("Для точечной проверки нужна картинка объёмом до 2 МБ.")
+        content = [
+            {"type": "text", "text": user_text},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(image_png).decode()}},
+        ]
+        return self._run_structured(task, source_hash, schema_version, prompt_version, instruction, content, schema)
+
+    def _run_structured(self, task, source_hash, schema_version, prompt_version, instruction, user_content, schema):
         if task not in ("extraction", "query", "schema"):
             raise LLMError("Неизвестная задача OpenRouter.")
         model = self.config.get(f"LLM_{task.upper()}_MODEL") or MODEL
         provider, input_rate, output_rate = self._route(model)
         if self.config.get("OPENROUTER_BASE_URL", URL) != URL:
             raise LLMError("Доступен только проверенный тариф Gemini 2.5 Flash Lite на OpenRouter.")
-        if not text.strip() or len(text.encode()) > 100_000:
-            raise LLMError("Для запроса нужен текст объёмом до 100 КБ.")
         jsonschema.Draft202012Validator.check_schema(schema)
         payload = {"model": model, "temperature": 0, "max_tokens": MAX_OUTPUT,
                    "provider": {"only": [provider], "allow_fallbacks": False,
                                 "require_parameters": True,
                                 "max_price": {"prompt": float(input_rate), "completion": float(output_rate)}},
                    "messages": [{"role": "system", "content": instruction},
-                                {"role": "user", "content": text}],
+                                {"role": "user", "content": user_content}],
                    "response_format": {"type": "json_schema", "json_schema":
                                        {"name": task, "strict": True, "schema": schema}}}
         payload.update(self._generation_options(model))
@@ -183,8 +198,10 @@ class LLMClient:
         payload["provider"]["max_price"]["request"] = 0
         # Reserve the provider's entire possible input context, independent of tokenization.
         ceiling = self._ceiling(payload, input_rate, output_rate)
-        for attempt in range(1 + self.retries):
-            call, cached = self._reserve(key, model, task, ceiling)
+        recover = task == "extraction" and prompt_version.endswith(":application-v1")
+        retries = max(1, self.retries) if recover else self.retries
+        for attempt in range(1 + retries):
+            call, cached = self._reserve(key, model, task, ceiling, recover=recover)
             if call is None:
                 return cached
             headers = {"Authorization": "Bearer " + self.config["OPENROUTER_API_KEY"]}
@@ -193,15 +210,21 @@ class LLMClient:
                     response = client.post(URL + "/chat/completions", json=payload, headers=headers)
             except httpx.RequestError:
                 self._finish(call, "unknown", ceiling)
+                if recover and attempt < retries:
+                    time.sleep(2 ** (attempt + 1))
+                    continue
                 raise BudgetStop("Ответ провайдера не получен. Возможная стоимость зарезервирована.") from None
             if response.status_code in (400, 401, 402, 403, 404, 413, 422, 429, 451):
                 self._finish(call, "rejected")
-                if response.status_code == 429 and attempt < self.retries:
+                if response.status_code == 429 and attempt < retries:
                     time.sleep(2 ** attempt)
                     continue
                 raise LLMError(f"OpenRouter отклонил запрос (HTTP {response.status_code}).")
             if response.status_code != 200:
                 self._finish(call, "unknown", ceiling)
+                if recover and response.status_code in (500, 502, 503, 504) and attempt < retries:
+                    time.sleep(2 ** (attempt + 1))
+                    continue
                 raise BudgetStop(f"OpenRouter HTTP {response.status_code}. Стоимость ожидает сверки.")
             try:
                 body = response.json(parse_float=Decimal)

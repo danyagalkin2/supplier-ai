@@ -126,13 +126,16 @@ def serialize(row, attr_labels=None, as_of=None):
     expired = bool(d.valid_until and d.valid_until < today)
     validity_status = 'expired' if expired else ('active' if d.valid_until else 'unknown')
     labels = {k: attr_labels[k] for k in (p.attrs or {}) if attr_labels and k in attr_labels}
+    avail_status = (o.raw or {}).get('availability_status')
+    if not avail_status:
+        avail_status = 'in_stock' if o.available is True else ('on_order' if o.available is False and o.delivery_days else ('out_of_stock' if o.available is False else None))
     return dict(id=o.id,product_id=p.id,name=p.name,brand=p.brand,model=p.model,category=c.name,
                 attributes=p.attrs,attribute_labels=labels,price_rub=str(o.price_rub) if o.price_rub is not None else None,
                 price=str(o.price) if o.price is not None else None,currency=o.currency,
                 exchange_rate=str(o.rate) if o.rate is not None else None,unit=o.unit,
                 supplier=sup.name if sup else None,document_id=d.id,filename=d.filename,
                 date=d.date,valid_until=d.valid_until,expired=expired,validity_status=validity_status,
-                availability=o.available,delivery_days=o.delivery_days,evidence=o.evidence,page=o.page,line=o.line,status=o.status)
+                availability=o.available,availability_status=avail_status,delivery_days=o.delivery_days,evidence=o.evidence,page=o.page,line=o.line,status=o.status)
 
 
 def run_filters(s, cat, conditions, limit=5, descending=False, *, actual_only=False, include_undated=False, as_of=None):

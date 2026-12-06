@@ -15,7 +15,7 @@ FILES = Path(__file__).resolve().parents[1] / "demo/synthetic_documents"
 
 class Decision(SimpleNamespace):
     action = "approve"
-    name = key = dtype = unit = None
+    name = key = dtype = unit = evidence = None
     price = currency = exchange_rate = supplier = None
 
     def model_dump(self, **options):
@@ -39,7 +39,7 @@ def test_synthetic_presentation_pdf_workflow(tmp_path, monkeypatch):
             row, is_new = ingest.register(session, path, path.name)
             assert is_new
             session.commit()
-            ingest.process(session, row.id)
+            ingest.process(session, row.id, offline_seed=True)
             docs[path.name[0]] = row.id
 
         assert set(docs) == set("ABCDEFG")
@@ -50,8 +50,8 @@ def test_synthetic_presentation_pdf_workflow(tmp_path, monkeypatch):
         # New non-critical attribute from B-attribute.pdf is auto-accepted with Russian name and notification.
         assert not session.scalar(select(Candidate).where(Candidate.document_id == docs["B"]))
         noise_note = session.scalar(select(Notification).where(Notification.document_id == docs["B"], Notification.kind == "attribute_added"))
-        assert noise_note is not None
-        noise_attr = session.get(Attribute, noise_note.attribute_id)
+        assert noise_note is None
+        noise_attr = session.scalar(select(Attribute).where(Attribute.name == "Уровень шума"))
         assert noise_attr.name == "Уровень шума"
         assert noise_attr.unit == "дБ"
         assert not noise_attr.key.startswith("field_")
@@ -67,8 +67,8 @@ def test_synthetic_presentation_pdf_workflow(tmp_path, monkeypatch):
         # New category and attribute from D-category.pdf are auto-accepted and editable via notifications.
         assert not session.scalar(select(Candidate).where(Candidate.document_id == docs["D"]))
         cat_note = session.scalar(select(Notification).where(Notification.document_id == docs["D"], Notification.kind == "category_added"))
-        assert cat_note is not None
-        mower_cat = session.get(Category, cat_note.category_id)
+        assert cat_note is None
+        mower_cat = session.scalar(select(Category).where(Category.name == "Роботизированные газонокосилки"))
         assert mower_cat.status == "active"
         mower = search(session, "Роботизированные газонокосилки, ширина скашивания 40 см")
         assert [r["model"] for r in mower["results"]] == ["R-40"]

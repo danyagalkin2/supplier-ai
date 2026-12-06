@@ -15,6 +15,15 @@ def test_authenticated_upload_review_retry_export(tmp_path, monkeypatch):
     monkeypatch.setattr(ingest, 'DATA', tmp_path)
     monkeypatch.setattr(main, 'DATA', tmp_path)
     monkeypatch.setattr(auth, 'PASSWORD_FILE', tmp_path / 'pw')
+    # This broad legacy UI regression uses the offline demo parser as a fixture;
+    # the Gemini-backed upload path is exercised separately below.
+    from backend.app import structured_extraction, parsing
+    def demo_response(path, *, on_text=None):
+        parsed = parsing.parse_pdf(path, cache_dir=tmp_path / 'processed')
+        if on_text:
+            on_text(parsed['text'])
+        return parsed
+    monkeypatch.setattr(structured_extraction, 'parse_quotation', demo_response)
     auth.set_password('TemporaryTestPassword')
     filename = 'A-multiple.pdf'
     contents = (Path('demo/synthetic_documents') / filename).read_bytes()
@@ -41,7 +50,7 @@ def test_authenticated_upload_review_retry_export(tmp_path, monkeypatch):
         schema = c.get('/api/schema').json()
         cat = schema['categories'][0]
         assert cat['status'] == 'active'
-        assert any(n['kind'] == 'category_added' and n['category_id'] == cat['id'] for n in schema['notifications'])
+        assert not any(n['kind'] == 'category_added' and n['category_id'] == cat['id'] for n in schema['notifications'])
         assert c.post(f'/api/categories/{cat["id"]}', json={'action': 'rename', 'name': 'Электрочайники'}).status_code == 200
         assert c.get('/api/schema').json()['notifications'] == []
         assert len(c.get('/api/search', params={'q': 'Электрочайники'}).json()['results']) == 2
@@ -76,3 +85,61 @@ def test_authenticated_upload_review_retry_export(tmp_path, monkeypatch):
         assert 'Supplier AI' in c.get('/api/quality/export?format=csv').text
         assert c.post('/api/logout').status_code == 200
         assert c.get(f'/api/documents/{doc}/pdf').status_code == 401
+
+
+def test_supplier_lookup_reuses_name_with_inn(tmp_path):
+    from backend.app.db import Supplier
+    db = make_engine('sqlite:///' + str(tmp_path / 'suppliers.db'))
+    Base.metadata.create_all(db)
+    with sessionmaker(db)() as session:
+        supplier = Supplier(identity='1234567890', inn='1234567890', name='ООО «Сервис-партнёр»')
+        session.add(supplier)
+        session.flush()
+        assert ingest.find_supplier(session, 'ООО «Сервис-партнёр»') is supplier
+        assert ingest.find_supplier(session, 'ООО «Сервис-партнёр»', '0987654321') is None
+
+
+def test_upload_uses_complete_model_response_and_preserves_input_on_api_failure(tmp_path, monkeypatch):
+    from backend.app import structured_extraction as extraction
+    from backend.app.llm import LLMError
+    db = make_engine('sqlite:///' + str(tmp_path / 'llm.db'))
+    Base.metadata.create_all(db)
+    monkeypatch.setattr(main, 'SessionLocal', sessionmaker(db, expire_on_commit=False))
+    monkeypatch.setattr(files, 'DATA', tmp_path)
+    monkeypatch.setattr(ingest, 'DATA', tmp_path)
+    monkeypatch.setattr(main, 'DATA', tmp_path)
+    monkeypatch.setattr(auth, 'PASSWORD_FILE', tmp_path / 'pw')
+    auth.set_password('TemporaryTestPassword')
+    source = '[Страница 1]\nАО Авто\nАвтомобиль Тест 123 RUB'
+    monkeypatch.setattr(extraction, 'read_document', lambda path: (source, False))
+    response = {'document_type':'offer', 'supplier':'АО Авто', 'supplier_inn':None, 'document_date':'2026-01-01', 'valid_until':None,
+        'items':[{'name':'Автомобиль Тест', 'category':'Автомобили', 'brand':None, 'model':None,
+                  'quantity':None, 'unit':None, 'line_total': None, 'unit_price':'123', 'currency':'RUB', 'exchange_rate':None,
+                  'availability':None, 'delivery_days':None,
+                  'attributes':[{'name':'Цвет', 'value':'красный', 'unit':None}], 'page':1,
+                  'evidence':'Автомобиль Тест 123 RUB'}]}
+    received = []
+    def fake_extract(client, text, *, run_id):
+        received.append(text)
+        return extraction.Quotation.model_validate(response)
+    monkeypatch.setattr(extraction, 'extract_document', fake_extract)
+    contents = Path('demo/synthetic_documents/A-multiple.pdf').read_bytes()
+    with TestClient(main.app) as c:
+        c.post('/api/login', json={'username':'admin', 'password':'TemporaryTestPassword'})
+        result = c.post('/api/documents', files={'file':('auto.pdf', contents)}).json()
+        doc = result['documents'][0]['id']
+        assert received == [source]
+        items = c.get(f'/api/documents/{doc}/items').json()
+        assert items[0]['name'] == 'Автомобиль Тест'
+        assert items[0]['category'] == 'Автомобили'
+        assert items[0]['price_rub'] == '123.00'
+        assert items[0]['status'] == 'valid'
+        assert not any(n['kind'] == 'category_added' for n in c.get('/api/schema').json()['notifications'])
+        def fail(*args, **kwargs):
+            raise LLMError('Проверочная ошибка API')
+        monkeypatch.setattr(extraction, 'extract_document', fail)
+        c.post(f'/api/documents/{doc}/retry')
+        row = next(d for d in c.get('/api/documents').json() if d['id'] == doc)
+        assert row['status'] == 'error' and 'Проверочная ошибка API' in row['error']
+        assert c.get(f'/api/documents/{doc}/pdf').content == contents
+        assert c.get(f'/api/documents/{doc}/items').json()[0]['name'] == 'Автомобиль Тест'

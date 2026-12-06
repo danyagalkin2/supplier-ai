@@ -21,7 +21,7 @@
 
 ## Установка и запуск с нуля
 
-Нужны Python 3.12 и Node 22+ (разбор PDF и OCR выполняются локально через `docling`, внешние утилиты Poppler/Tesseract не требуются). Поместите выданные исходники в `input_data`. Создайте `.env` из `.env.example` только при первом запуске. Ключ OpenRouter требуется только для явно платных действий. Для автономной установки используется SQLite. Чтобы использовать PostgreSQL, укажите `SUPPLIER_DATABASE_URL` в формате SQLAlchemy `postgresql+psycopg` и создайте пустую БД с правами владельца.
+Нужны Python 3.12, Node 22+ и Tesseract OCR с языковыми данными `rus` и `eng` (для сканов). На macOS можно установить `brew install tesseract tesseract-lang poppler`. Поместите выданные исходники в `input_data`. Создайте `.env` из `.env.example` только при первом запуске. Для обработки загружаемых документов нужен ключ OpenRouter: весь распознанный текст КП отправляется в Gemini, вызовы расходуют бюджет приложения. Без ключа документ сохраняется со статусом ошибки и доступен для повтора. Для автономной установки используется SQLite. Чтобы использовать PostgreSQL, укажите `SUPPLIER_DATABASE_URL` в формате SQLAlchemy `postgresql+psycopg` и создайте пустую БД с правами владельца.
 
 ### macOS / Linux
 
@@ -39,7 +39,7 @@ uvicorn backend.app.main:app --host 127.0.0.1 --port 8765
 
 ### Windows (PowerShell)
 
-Установите Python 3.12 (с добавлением в `PATH` или через `py -3.12`) и Node.js 22+. При первом запуске с OCR `docling` скачает веса моделей в локальный кеш (`%USERPROFILE%\.cache`), затем приложение работает офлайн.
+Установите Python 3.12 (с добавлением в `PATH` или через `py -3.12`) и Node.js 22+. При первом запуске с OCR `docling` скачает веса моделей в локальный кеш (`%USERPROFILE%\.cache`), для обработки загружаемых КП дополнительно нужны Tesseract с языками rus/eng, Poppler (pdftoppm в PATH для повторного чтения единиц) и доступ к OpenRouter.
 
 ```powershell
 py -3.12 -m venv .venv

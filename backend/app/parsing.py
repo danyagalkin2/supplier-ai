@@ -16,7 +16,7 @@ from docling_core.types.doc import ContentLayer
 from docling_core.types.doc.page import TextCellUnit
 from docling_parse.pdf_parser import DoclingPdfParser
 
-PARSER_VERSION = "docling-v3"
+PARSER_VERSION = "docling-v4"
 MONEY = r"(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?"
 CATEGORIES = {
     "чайник": ("Чайники электрические", "kettle_l"),
@@ -466,6 +466,7 @@ def parse_page(text, category, page):
         row = make_item(name, block, price, cur, item_category, page, field(r"^\s*Бренд:\s*(.+)", block), field(r"^\s*Модель:\s*(.+)", block))
         if arithmetic_mismatch:
             row["arithmetic_mismatch"] = True
+            row["validation_error"] = "Цена расходится с НДС или суммой и количеством"
         if suggested_price:
             row["suggested_price"] = suggested_price
             row["suggested_reason"] = suggested_reason
@@ -501,6 +502,19 @@ def _extract_items_from_text(text, path, ocr, category):
     return items
 
 
+def extract_supplier(text):
+    # Horizontal whitespace is intentional: an empty label must not capture ИНН on the next line.
+    candidates = []
+    for match in re.finditer(r"(?im)^[ \t]*Поставщик[ \t]*:[ \t]*\|?[ \t]*([^|\n\r]*)", text):
+        candidates.append(match.group(1).strip())
+    candidates.extend(re.findall(r"(?im)^[ \t]*((?:ООО|ИП|АО|ПАО|ЗАО|ОАО|НАО)\b[^|\n\r]*)", text))
+    for candidate in candidates:
+        candidate = re.split(r"\b(?:ИНН|КПП|ОГРН)\b", candidate, maxsplit=1, flags=re.I)[0].strip(" ,;:|-")
+        if candidate and re.search(r"[а-яa-z]", candidate, re.I) and not re.fullmatch(r"(?:ООО|ИП|АО|ПАО|ЗАО|ОАО|НАО)", candidate, re.I):
+            return candidate
+    return None
+
+
 def parse_pdf(path, cache_dir=None):
     path = Path(path)
     identity = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -524,9 +538,7 @@ def parse_pdf(path, cache_dir=None):
     doc_type = "offer" if is_offer else ("other" if re.search("инструкция|руководство по", text, re.I) else "unknown")
     declared = field(r"(?:Категория|Предмет)\s*:\s*([^\n(|]+)", text)
     category = category_for(declared)[0] if declared else next((v[0] for k, v in CATEGORIES.items() if k in text.lower()), None)
-    supplier = field(r"Поставщик:\s*\|?\s*([^|\n]+)", text) or field(r"^\s*((?:ООО|ИП)\s+[^|\n]+)", text)
-    if supplier:
-        supplier = re.split(r"\s+\bИНН\b", supplier, maxsplit=1, flags=re.I)[0].strip()
+    supplier = extract_supplier(text)
     inn = field(r"ИНН\s*:?\s*\|?\s*(\d{12}|\d{10})\b", text) or field(r"^\s*(\d{12}|\d{10})\s*[·:|]", text)
     date_str = iso_date(field(r"(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})", text))
     valid_until = iso_date(

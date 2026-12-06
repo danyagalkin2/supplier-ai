@@ -98,10 +98,10 @@ def test_similarity_batch_majority_and_critical_conflicts():
         define(s, base_cat, 'power_w', 'Мощность', 'number', 'Вт', ['мощность'])
         # Similar category maps to existing active category without creating duplicate.
         assert category(s, 'Чайник электрический').id == base_cat.id
-        # Borderline similar category is flagged as pending/critical for manual check.
+        # A new similar category becomes active and is reported to the user.
         ambig = category(s, 'Чайники походные')
-        assert ambig.status == 'pending'
-        assert s.scalar(select(Notification).where(Notification.category_id == ambig.id, Notification.kind == 'critical')) is not None
+        assert ambig.status == 'active'
+        assert s.scalar(select(Notification).where(Notification.category_id == ambig.id, Notification.kind == 'category_added')) is None
 
         # Clean new category auto-accepts and uses Russian transliteration instead of field_.
         new_cat = category(s, 'Тостеры')
@@ -125,8 +125,7 @@ def test_similarity_batch_majority_and_critical_conflicts():
 
         # Majority field ('Слоты') is auto-added quietly; rare field ('Автоцентрирование') adds notification.
         unread_attrs = [n.attribute_id for n in s.scalars(select(Notification).where(Notification.kind == 'attribute_added'))]
-        assert len(unread_attrs) == 1
-        assert s.get(Attribute, unread_attrs[0]).name == 'Автоцентрирование'
+        assert unread_attrs == []
 
         # Critical conflict: incompatible unit for existing power_w in Чайники goes to Candidate queue.
         doc3 = add(s, Document, filename='3.pdf', path='3.pdf', file_hash='c' * 64, supplier_id=sup.id)

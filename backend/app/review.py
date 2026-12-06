@@ -1,7 +1,7 @@
 import re
 from sqlalchemy import delete, select
 from .db import Activity, Attribute, Binding, Candidate, Category, Document, Notification, Offer, Product, Review, Supplier
-from .ingest import add, category, define, definitions, one, refresh, resolve
+from .ingest import add, category, define, definitions, find_supplier, one, refresh, resolve, supplier_problem
 from .normalization import canonical, decimal_number, infer, norm, rubles, stem_tokens, typed
 
 
@@ -203,6 +203,19 @@ def acknowledge_notifications(s, nid=None):
     _mark_read(s, nid=nid)
 
 
+def review_attributes(s, offer, product, reason):
+    raw = offer.raw or {}
+    if 'attribute_errors' in raw:
+        return raw['attribute_errors']
+    cat = s.get(Category, product.category_id)
+    errors = {}
+    for key, value in (raw.get('attributes') or {}).items():
+        attr = resolve(s, cat, key)
+        if attr and attr.name + ' —' in reason:
+            errors[attr.key] = {'name': attr.name, 'unit': attr.unit, 'value': (product.attrs or {}).get(attr.key, value)}
+    return errors
+
+
 def review_decision(s, rid, decision):
     r = s.get(Review, rid, with_for_update=True)
     if not r or r.status != 'pending':
@@ -219,15 +232,48 @@ def review_decision(s, rid, decision):
         curr = decision.currency or o.currency
         rate = decimal_number(decision.exchange_rate) if decision.exchange_rate is not None else o.rate
         total = rubles(price, curr, rate)
+        if 'line_total' in (o.raw or {}).get('review_fields', []):
+            quantity = decimal_number(decision.quantity or o.raw['quantity'])
+            extended = decimal_number(decision.line_total or o.raw['line_total'])
+            if quantity <= 0 or abs(price * quantity - extended) > decimal_number('0.01'):
+                raise ValueError('Цена за единицу × количество должна совпасть с суммой строки')
+            o.raw = {**o.raw, 'quantity': str(quantity), 'line_total': str(extended)}
         if decision.supplier:
             sup_name = decision.supplier.strip()
+            if supplier_problem(sup_name):
+                raise ValueError(supplier_problem(sup_name))
             if sup_name and (not doc.supplier_id or norm(s.get(Supplier, doc.supplier_id).name) != norm(sup_name)):
-                sup = one(s, Supplier, identity=norm(sup_name)) or add(s, Supplier, identity=norm(sup_name), name=sup_name)
+                sup = find_supplier(s, sup_name) or add(s, Supplier, identity=norm(sup_name), name=sup_name)
                 doc.supplier_id = sup.id
         name = (decision.name or p.name).strip()
-        if not doc.supplier_id or not name or name == 'Без названия' or not o.evidence:
+        evidence = (decision.evidence or o.evidence or '').strip()
+        if evidence and ' '.join(evidence.split()) not in ' '.join((doc.text or '').split()):
+            raise ValueError('Фрагмент должен совпадать с распознанным текстом документа')
+        if not doc.supplier_id or not name or name == 'Без названия' or not evidence:
             raise ValueError('Нужны поставщик, название и исходная строка')
+        corrections = {}
+        for key, problem in review_attributes(s, o, p, r.reason).items():
+            attr = resolve(s, s.get(Category, p.category_id), key)
+            if 'number' in problem:
+                unit = decision.attributes.get(key, '').strip()
+                if not unit or len(unit) > 30:
+                    raise ValueError(f'Укажите единицу: {problem["name"]}')
+                cat = s.get(Category, p.category_id)
+                attr = attr or resolve(s, cat, problem['name'])
+                if not attr:
+                    from .ingest import _unique_key
+                    attr = define(s, cat, _unique_key(s, Attribute, problem['name']), problem['name'], 'number', problem.get('unit') or unit)
+                    cat.schema_version += 1
+                corrections[attr.key] = typed(problem['number'] + ' ' + unit, attr.dtype, attr.unit)
+                continue
+            if not attr or not decision.attributes.get(key, '').strip():
+                raise ValueError(f'Укажите значение: {problem["name"]}')
+            corrections[key] = typed(decision.attributes[key], attr.dtype, attr.unit)
+        p.attrs = {**(p.attrs or {}), **corrections}
         p.name = name
+        o.evidence = evidence
+        if decision.unit and decision.unit.strip():
+            o.unit = decision.unit.strip()
         o.price, o.currency, o.rate, o.price_rub, o.status = price, curr, rate, total, 'valid'
         r.status = 'approved'
     elif decision.action == 'approve' and not o:
@@ -237,7 +283,9 @@ def review_decision(s, rid, decision):
         total = rubles(price, curr, rate)
         sup_name = (decision.supplier or '').strip()
         if sup_name:
-            sup = one(s, Supplier, identity=norm(sup_name)) or add(s, Supplier, identity=norm(sup_name), name=sup_name)
+            if supplier_problem(sup_name):
+                raise ValueError(supplier_problem(sup_name))
+            sup = find_supplier(s, sup_name) or add(s, Supplier, identity=norm(sup_name), name=sup_name)
             doc.supplier_id = sup.id
         name = (decision.name or '').strip()
         if not doc.supplier_id or not name:
