@@ -17,6 +17,17 @@ from backend.app.parsing import atomic_write, parse_pdf
 HOLDOUT_PREFIXES = ("КП_16764_", "КП_31417_", "КП_31992_", "KP-0012.")
 
 
+def repair_windows_filename(name):
+    if any('─' <= ch <= '▟' for ch in name):
+        try:
+            restored = name.encode('cp866').decode('utf-8')
+        except UnicodeError:
+            return name
+        if any('а' <= ch.casefold() <= 'я' or ch.casefold() == 'ё' for ch in restored):
+            return restored
+    return name
+
+
 def extract_archive(archive, dest):
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -36,7 +47,7 @@ def extract_archive(archive, dest):
                 try:
                     name = name.encode("cp437").decode("utf8")
                 except UnicodeError:
-                    pass
+                    name = repair_windows_filename(name)
             name = unicodedata.normalize("NFC", name)
             if entry.file_size > 16 * 1024**2 or name in result:
                 raise ValueError("Недопустимый размер или повтор имени PDF")

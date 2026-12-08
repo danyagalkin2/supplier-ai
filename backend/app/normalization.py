@@ -104,6 +104,35 @@ UNITS = {'вт':('power',1), 'квт':('power',1000), 'л':('volume',1), 'мл':
          'мес':('time',1), 'месяц':('time',1), 'месяца':('time',1), 'месяцев':('time',1)}
 
 
+BASE_UNITS = {'power':'Вт', 'volume':'л', 'pressure':'бар', 'memory':'ГБ',
+              'length':'мм', 'sound':'дБ', 'voltage':'В', 'battery':'мАч',
+              'camera':'Мп', 'time_min':'мин', 'mass':'г', 'time':'мес'}
+MEASUREMENT = re.compile(r'\s*(-?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)\s*(.*?)\s*')
+BATTERY_UNITS = {'ма/ч', 'ма·ч', 'ма⋅ч', 'мач', 'mah', 'ma·h', 'ma⋅h'}
+
+
+def unit_key(unit):
+    key = norm(unit).rstrip('.')
+    if key.replace(' ', '') in BATTERY_UNITS:
+        return 'мач'
+    return key
+
+
+def measured_unit(value):
+    """Return the dimension's reference unit for a single explicit quantity."""
+    if not isinstance(value, str):
+        return None
+    match = MEASUREMENT.fullmatch(value)
+    known = UNITS.get(unit_key(match[2])) if match else None
+    if not known:
+        return None
+    try:
+        decimal_number(match[1])
+    except ValueError:
+        return None
+    return BASE_UNITS[known[0]]
+
+
 def typed(value, dtype, unit=None):
     if value is None or value == '':
         return None
@@ -113,12 +142,14 @@ def typed(value, dtype, unit=None):
             raise ValueError('Ожидается логическое значение')
         return lookup[str(value).lower()]
     if dtype in ('number','integer'):
-        match = re.fullmatch(r'\s*(-?[\d\s]+(?:[.,]\d+)?)\s*([А-Яа-яЁёa-zA-Z/]+)?\s*', str(value))
+        match = MEASUREMENT.fullmatch(str(value))
         if not match:
             raise ValueError('Ожидается число с совместимой единицей')
         number = decimal_number(match[1])
-        if match[2] and norm(match[2]) != norm(unit):
-            u, v = UNITS.get(norm(match[2])), UNITS.get(norm(unit))
+        source = unit_key(match[2])
+        target = unit_key(unit)
+        if source and source != target:
+            u, v = UNITS.get(source), UNITS.get(target)
             if not u or not v or u[0] != v[0]:
                 raise ValueError('Несовместимая единица измерения')
             number *= Decimal(str(u[1])) / Decimal(str(v[1]))
@@ -137,4 +168,101 @@ def infer(value):
     match = re.fullmatch(r'\s*-?[\d\s.,]+\s*([а-яА-ЯёЁa-zA-Z/]+)?\s*', s)
     if match:
         return 'number', match[1]
+    if unit := measured_unit(s):
+        return 'number', unit
     return 'string', None
+
+
+PIECE_UNITS = {'шт', 'шт.', 'штука', 'штуку', 'штуки', 'штук', 'ед', 'ед.'}
+PACK_UNIT = r'(?:упаков(?:ка|ки|ок)|упак\.?|уп\.?)'
+PACK_COUNT = re.compile(
+    rf'(?<!\w)([1-9]\d{{0,5}})\s*({PACK_UNIT})\s*'
+    rf'\(\s*{PACK_UNIT}\s*=\s*([1-9]\d{{0,5}})\s*(?:шт\.?|штук(?:а|и)?)\s*\)', re.I,
+)
+PER_PIECE = re.compile(r'(?:/\s*(?:ед|шт)\.?|за\s+(?:единицу|штуку))(?!\w)', re.I)
+
+
+def convert_pack_quantity(evidence, quantity, unit, price, line_total):
+    """Convert packages to pieces when the source explicitly states the factor and total confirms it."""
+    if not re.fullmatch(PACK_UNIT, norm(unit)) or not evidence:
+        return None
+    matches = [(m, line) for line in evidence.splitlines() for m in PACK_COUNT.finditer(line)]
+    if len(matches) != 1:
+        return None
+    match, line = matches[0]
+    if not PER_PIECE.search(line[:match.start()]):
+        return None
+    try:
+        count = decimal_number(quantity)
+        size = Decimal(match[3])
+        each, total = decimal_number(price), decimal_number(line_total)
+    except ValueError:
+        return None
+    if count != Decimal(match[1]) or size <= 1 or each <= 0 or total <= 0:
+        return None
+    pieces = count * size
+    if abs(each * pieces - total) > Decimal('0.01') or abs(each * count - total) <= Decimal('0.01'):
+        return None
+    return {'quantity': str(pieces), 'unit': 'шт', 'package_quantity': match[1],
+            'package_unit': match[2], 'units_per_package': match[3]}
+
+
+def suggested_unit_price(total, quantity, unit):
+    if unit and norm(unit) not in PIECE_UNITS:
+        return None
+    try:
+        total, quantity = decimal_number(total), decimal_number(quantity)
+        if total <= 0 or quantity <= 0:
+            return None
+        proposed = (total / quantity).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        if proposed > 0 and abs(proposed * quantity - total) <= Decimal('0.01'):
+            return proposed
+    except (ValueError, ArithmeticError):
+        return None
+    return None
+
+
+def normalize_phone_attributes(attributes, diagonal_name, display_name):
+    """Separate explicitly named phone measurements from adjacent descriptors."""
+    normalized = dict(attributes)
+    memory_suffixes = {
+        'оперативная память': 'ram', 'озу': 'ram', 'ram': 'ram',
+        'встроенная память': 'rom', 'накопитель': 'rom', 'rom': 'rom',
+    }
+    memory_units = {'гб': 'ГБ', 'gb': 'ГБ', 'тб': 'ТБ', 'tb': 'ТБ'}
+    screen_names = {'экран', 'диагональ экрана', 'диагональ дисплея', 'дисплей', norm(diagonal_name)}
+    screen_units = {'дюйм', 'дюйма', 'дюймов', 'inch', 'inches', '"', '″'}
+    display_types = {'amoled', 'super amoled', 'dynamic amoled', 'dynamic amoled 2x',
+                     'oled', 'p-oled', 'ltpo oled', 'ltpo amoled', 'ips', 'ips lcd', 'lcd', 'tft'}
+
+    for name, value in attributes.items():
+        if not isinstance(value, str):
+            continue
+        label = norm(name)
+        parts = value.split()
+        if (len(parts) == 3 and memory_suffixes.get(label) == norm(parts[-1])
+                and norm(parts[1]) in memory_units and parts[0].isdecimal()):
+            normalized[name] = f'{parts[0]} {memory_units[norm(parts[1])]}'
+            continue
+        if label not in screen_names:
+            continue
+        parts = value.replace('"', ' " ').replace('″', ' ″ ').split(maxsplit=2)
+        if len(parts) < 2 or norm(parts[1]) not in screen_units:
+            continue
+        digits = parts[0].replace(',', '.').split('.')
+        if len(digits) > 2 or not all(part.isdecimal() for part in digits):
+            continue
+        technology = parts[2] if len(parts) == 3 else None
+        if technology and norm(technology) not in display_types:
+            continue
+        diagonal = f'{parts[0]} дюйм'
+        if name != diagonal_name and diagonal_name in normalized and norm(normalized[diagonal_name]) != norm(diagonal):
+            continue
+        explicit_type = next((v for k, v in normalized.items() if norm(k) == norm(display_name)), None)
+        if technology and explicit_type and norm(explicit_type) != norm(technology):
+            continue
+        normalized.pop(name)
+        normalized[diagonal_name] = diagonal
+        if technology and not explicit_type:
+            normalized[display_name] = technology
+    return normalized

@@ -2,6 +2,7 @@
 import base64
 import csv
 import io
+from hashlib import sha256
 import re
 import subprocess
 from collections import defaultdict
@@ -135,6 +136,22 @@ class UnitReader:
     def __init__(self, path):
         self.path = path
         self.pages = {}
+        self.readings = {}
+
+    def read_crop(self, image, data, raw_line=False):
+        key = sha256(data).digest()
+        if key not in self.readings:
+            standard = tuple(tesseract(data, lang, ['--psm', '7']).strip() for lang in ('rus+eng', 'rus'))
+            self.readings[key] = (standard, tuple(_rapid_eslav_lines(image)))
+        standard, rapid = self.readings[key]
+        extra = (self.read_tight(data),) if raw_line else ()
+        return [*standard, *extra, *rapid]
+
+    def read_tight(self, data):
+        key = sha256(data).digest(), 13
+        if key not in self.readings:
+            self.readings[key] = tesseract(data, 'rus', ['--psm', '13']).strip()
+        return self.readings[key]
 
     def page(self, number):
         if number not in self.pages:
@@ -234,10 +251,7 @@ class UnitReader:
         line = ImageOps.expand(image.crop(_box_for_words(image, words)), border=12, fill='white')
         zoom = line.resize((line.width * 2, line.height * 2), Image.Resampling.LANCZOS)
         ocr_crop = png(zoom)
-        readings = [tesseract(ocr_crop, lang, ['--psm', '7']).strip() for lang in ('rus+eng', 'rus')]
-        if raw_line:
-            readings.append(tesseract(ocr_crop, 'rus', ['--psm', '13']).strip())
-        readings.extend(_rapid_eslav_lines(zoom))
+        readings = self.read_crop(zoom, ocr_crop, raw_line)
         if context_words and context_words is not words:
             wide = ImageOps.expand(image.crop(_box_for_words(image, context_words, pad_x=24, pad_y=12)), border=12, fill='white')
             display_crop = png(wide)
@@ -302,7 +316,7 @@ class UnitReader:
             if not unit:
                 tight = ImageOps.expand(image.crop(_box_for_words(image, words)), border=12, fill='white')
                 tight_png = png(tight.resize((tight.width * 2, tight.height * 2), Image.Resampling.LANCZOS))
-                extra = tesseract(tight_png, 'rus', ['--psm', '13'])
+                extra = self.read_tight(tight_png)
                 unit = choose_unit([*readings, extra], attr.name, attr.value.strip(), norm(expected))
             return unit, crop
         except (OSError, subprocess.SubprocessError, ValueError):

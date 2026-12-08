@@ -118,7 +118,7 @@ def enrich(doc, parsed, s):
 
 
 FILTER = record({"key": STRING, "operator": {"enum": ["eq", "gt", "gte", "lt", "lte"]}, "value": STRING})
-PLAN = record({"category": OPTIONAL, "filters": {"type": "array", "items": FILTER},
+PLAN = record({"category": OPTIONAL, "product_term": OPTIONAL, "filters": {"type": "array", "items": FILTER},
                "unresolved": {"type": "array", "items": STRING}})
 DISCOVERY = record({"categories": {"type": "array", "items": record({
     "name": STRING, "attributes": {"type": "array", "items": record({
@@ -128,11 +128,23 @@ DISCOVERY = record({"categories": {"type": "array", "items": record({
 def understand(s, query):
     schema = registry(s)
     instruction = ("Разбери поисковый запрос на условия. Используй исключительно категории и ключи из "
-                   "реестра. Неизвестные условия сохрани дословно в unresolved. Не создавай SQL. "
-                   "Сохрани строгие и нестрогие сравнения. Реестр " + json.dumps(schema, ensure_ascii=False))
-    result = LLMClient().structured("query", digest(query), query, digest(schema), "query-1", instruction, PLAN)
+                   "реестра. Для цены за единицу в рублях используй встроенный ключ price_rub и передавай "
+                   "значение числом без обозначения валюты. Неизвестные условия сохрани дословно в unresolved. Не создавай SQL. "
+                   "Если запрошены бренд, линейка или модель товара, обязательно скопируй точную фразу "
+                   "из запроса в product_term. Категория сама по себе не заменяет это условие. "
+                   "Несколько альтернативных или отрицательных названий укажи в unresolved, если их "
+                   "нельзя выразить одним обязательным названием. Если название не требуется, верни null. "
+                   "Сохрани строгие и нестрогие сравнения. Для числового значения сохрани явно "
+                   "указанную единицу или переведи число в единицу из реестра. Если поле текстовое "
+                   "или логическое, числовое сравнение укажи дословно в unresolved. Реестр " + json.dumps(schema, ensure_ascii=False))
+    result = LLMClient().structured("query", digest(query), query, digest(schema), "query-2", instruction, PLAN)
     allowed = schema.get(result["category"], {}).get("fields", {})
-    if result["category"] not in schema or any(f["key"] not in allowed for f in result["filters"]):
+    for condition in result["filters"]:
+        if condition["key"] == "price" and "price" not in allowed:
+            condition["key"] = "price_rub"
+    if result["category"] not in schema or any(
+        f["key"] != "price_rub" and f["key"] not in allowed for f in result["filters"]
+    ):
         raise LLMError("Результат интерпретации содержит неутверждённые поля или категорию.")
     return result
 

@@ -1,3 +1,5 @@
+import asyncio
+from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import json
 import re
@@ -10,9 +12,11 @@ from sqlalchemy import delete, select
 
 from .db import (Activity, Attribute, Binding, Candidate, Category, Document, Job,
                  Notification, Offer, Product, Review, Supplier, DATA, ROOT)
-from .normalization import canonical, decimal_number, infer, norm, rubles, stem_tokens, text_similarity, typed
+from .normalization import (PIECE_UNITS, canonical, convert_pack_quantity, decimal_number, infer, norm,
+                            normalize_phone_attributes, rubles, stem_tokens, suggested_unit_price,
+                            text_similarity, typed, unit_key)
 
-VOCAB = json.loads((ROOT / 'backend/config/vocabulary.json').read_text())
+VOCAB = json.loads((ROOT / 'backend/config/vocabulary.json').read_text(encoding='utf-8'))
 CATEGORY_STEMS = {
     'чайник': 'Чайники электрические',
     'мультиварк': 'Мультиварки',
@@ -235,13 +239,53 @@ def category(s, name, status=None, doc_id=None):
     return cat
 
 
+def recover_declared_category(s, text, items):
+    """Use a unique declared heading to fill missing categories from the active registry."""
+    missing = [item for item in items if not norm(item.get('category')) or
+               norm(item['category']) == 'категория не определена']
+    if not missing:
+        return None
+
+    prefixes = ('коммерческое предложение на поставку ', 'категория:', 'предмет поставки:')
+    declarations = set()
+    for line in (text or '').splitlines():
+        heading = norm(line.strip(' #|'))
+        for prefix in prefixes:
+            if heading.startswith(prefix):
+                label = heading[len(prefix):].strip(' .:«»"')
+                if label:
+                    declarations.add(tuple(stem_tokens(label)))
+                break
+    if len(declarations) != 1:
+        return None
+    declared = declarations.pop()
+    if not declared:
+        return None
+
+    matches = [
+        cat for cat in s.scalars(select(Category).where(Category.status == 'active'))
+        if declared in {tuple(stem_tokens(label)) for label in (cat.name, *(cat.aliases or []))}
+    ]
+    if len(matches) != 1:
+        return None
+    target = matches[0]
+    accepted = {tuple(stem_tokens(label)) for label in (target.name, *(target.aliases or []))}
+    if any(tuple(stem_tokens(item['category'])) not in accepted for item in items if item not in missing):
+        return None
+    for item in missing:
+        item['category'] = target.name
+    return target
+
+
 def register(s, path, filename):
-    with Path(path).open('rb') as stream:
+    path = Path(path)
+    original = path.with_suffix(Path(filename).suffix.lower())
+    with (original if original.is_file() else path).open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     doc = one(s, Document, file_hash=digest)
     if doc:
         return doc, False
-    doc = add(s, Document, filename=filename, file_hash=digest, path=str(Path(path).resolve()))
+    doc = add(s, Document, filename=filename, file_hash=digest, path=str(path.resolve()))
     add(s, Job, document_id=doc.id)
     return doc, True
 
@@ -357,7 +401,7 @@ def _price_lines(text):
 def _vision_client():
     from .llm import LLMClient
     client = LLMClient()
-    return client if client.config.get('OPENROUTER_API_KEY') else None
+    return client if client.config.get('POLZA_API_KEY') else None
 
 
 def _try_vision_repair(client, image_png, hint):
@@ -369,16 +413,8 @@ def _try_vision_repair(client, image_png, hint):
         return None
 
 
-def record_item(s, doc, line, item, majority_keys=None, unit_reader=None):
-    cat = category(s, item.get('category'), doc_id=doc.id)
-    attribute_errors = {}
-    attrs, unknown, issues, issue_fields = {}, [], [], []
-    majority_keys = majority_keys or set()
-    if item.get('validation_error'):
-        issues.append(str(item['validation_error']))
-        issue_fields.append('evidence')
-
-    if unit_reader and (doc.details or {}).get('ocr'):
+def verify_scan_identity(item, unit_reader, scan):
+    if unit_reader and scan:
         from .structured_extraction import has_alnum_model, has_ocr_artifact
         bad_name = has_ocr_artifact(item.get('name'))
         model_check = has_alnum_model(item.get('name'), item.get('model'))
@@ -409,11 +445,41 @@ def record_item(s, doc, line, item, majority_keys=None, unit_reader=None):
                                 updated[ra.name.strip()] = val
                         item['attributes'] = updated
 
+
+def record_item(s, doc, line, item, majority_keys=None, unit_reader=None, *, name_checked=False):
+    cat = category(s, item.get('category'), doc_id=doc.id)
+    attribute_errors = {}
+    attrs, unknown, issues, issue_fields = {}, [], [], []
+    majority_keys = majority_keys or set()
+    if item.get('validation_error'):
+        issues.append(str(item['validation_error']))
+        issue_fields.append('evidence')
+
+    if not name_checked:
+        verify_scan_identity(item, unit_reader, (doc.details or {}).get('ocr'))
+
+    normalized_fields = set()
+    if norm(cat.name) in ('смартфоны', 'смартфон', 'мобильные телефоны') and item.get('llm_extraction'):
+        phone_fields = definitions(s, cat)
+        diagonal = next((a.name for a in phone_fields if a.dtype in ('number', 'integer')
+                         and norm(a.unit) in ('дюйм', 'дюймы')
+                         and norm(a.name) in ('экран', 'диагональ экрана', 'диагональ дисплея')),
+                        'Диагональ экрана')
+        display = next((a.name for a in phone_fields if a.dtype == 'string' and
+                        (a.key == 'display_type' or norm(a.name) == 'тип экрана')), 'Тип экрана')
+        original = item.get('attributes') or {}
+        normalized = normalize_phone_attributes(original, diagonal, display)
+        normalized_fields = {key for key, value in original.items() if normalized.get(key) != value}
+        item['attributes'] = normalized
+
     if unit_reader and (doc.details or {}).get('ocr'):
         from .structured_extraction import AttributeValue
         from .normalization import UNITS
+        pending_units = []
         for raw in (item.get('llm_extraction') or {}).get('attributes', []):
             attr = AttributeValue.model_validate(raw)
+            if attr.name.strip() in normalized_fields:
+                continue
             if not attr.unit:
                 ambiguous = re.fullmatch(r'(\d+[.,]\d+)\s+(\d)', attr.value.strip())
                 if ambiguous:
@@ -422,24 +488,30 @@ def record_item(s, doc, line, item, majority_keys=None, unit_reader=None):
                 continue
             field = resolve(s, cat, attr.name)
             expected = field.unit if field else None
-            unit = norm(attr.unit)
+            unit = unit_key(attr.unit)
             if expected:
-                if unit == norm(expected) or unit in UNITS and norm(expected) in UNITS and UNITS[unit][0] == UNITS[norm(expected)][0]:
+                target_unit = unit_key(expected)
+                if unit == target_unit or unit in UNITS and target_unit in UNITS and UNITS[unit][0] == UNITS[target_unit][0]:
                     continue
             elif unit in UNITS or unit in {'%', '°', '°c', 'шт', 'шт.'}:
                 continue
             confirmed, crop = unit_reader.read(item.get('page'), item.get('evidence'), attr, expected, item.get('name'))
             name = attr.name.strip()
-            if not confirmed and crop and (client := _vision_client()):
-                repaired = _try_vision_repair(
-                    client, base64.b64decode(crop),
-                    f"Определи точную единицу измерения для «{name}» со значением {attr.value}",
-                )
+            pending_units.append((attr, field, expected, name, confirmed, crop))
+        repairs = {}
+        for attr, _, _, name, confirmed, crop in pending_units:
+            if not confirmed and crop:
+                repairs.setdefault(crop, []).append((name, attr.value))
+        verified = {}
+        if repairs and (client := _vision_client()):
+            for crop, measurements in repairs.items():
+                fields = ', '.join(f'«{name}» со значением {value}' for name, value in measurements)
+                repaired = _try_vision_repair(client, base64.b64decode(crop),
+                                             f"Определи точные единицы измерения для {fields}")
                 if repaired:
-                    for ra in repaired.attributes:
-                        if norm(ra.name) == norm(name) and ra.unit:
-                            confirmed = ra.unit.strip()
-                            break
+                    verified[crop] = {norm(a.name): a.unit.strip() for a in repaired.attributes if a.unit}
+        for attr, field, expected, name, confirmed, crop in pending_units:
+            confirmed = confirmed or verified.get(crop, {}).get(norm(name))
             if confirmed:
                 item['attributes'][name] = attr.value + ' ' + confirmed
             else:
@@ -632,6 +704,11 @@ def record_item(s, doc, line, item, majority_keys=None, unit_reader=None):
         issues.append(f'Цена или курс — {exc}')
         issue_fields.append('currency' if currency not in ('RUB', 'USD', 'EUR', 'CNY') else
                             'exchange_rate' if currency != 'RUB' and price is not None and price > 0 else 'price')
+    if not item.get('validation_error'):
+        pack = convert_pack_quantity(item.get('evidence'), item.get('quantity'), item.get('unit'),
+                                     item.get('price'), item.get('line_total'))
+        if pack:
+            item.update(pack)
     if item.get('line_total') is not None and item.get('quantity') is not None:
         try:
             extended = decimal_number(item['line_total'])
@@ -639,8 +716,10 @@ def record_item(s, doc, line, item, majority_keys=None, unit_reader=None):
             if extended <= 0 or quantity <= 0:
                 raise ValueError('Количество и сумма строки должны быть положительными')
             if price is None or abs(price * quantity - extended) > decimal_number('0.01'):
-                item['suggested_price'] = str((extended / quantity).quantize(decimal_number('0.01')))
-                item['suggested_reason'] = f'Сумма {extended} / количество {quantity}'
+                suggestion = suggested_unit_price(extended, quantity, item.get('unit'))
+                if suggestion is not None:
+                    item['suggested_price'] = str(suggestion)
+                    item['suggested_reason'] = f'Сумма {extended} / количество {quantity}'
                 raise ValueError(f'Цена ({price}) × количество ({quantity}) не сходится с итогом строки ({extended})')
         except ValueError as exc:
             issues.append(str(exc))
@@ -654,7 +733,7 @@ def record_item(s, doc, line, item, majority_keys=None, unit_reader=None):
     if not item.get('evidence') and not item.get('validation_error'):
         issues.append('Не найдена исходная строка')
         issue_fields.append('evidence')
-    if item.get('unit') and norm(item['unit']) not in ('шт', 'шт.', 'штука', 'штуку', 'штуки', 'штук', 'ед', 'ед.'):
+    if item.get('unit') and norm(item['unit']) not in PIECE_UNITS:
         issues.append('Проверьте единицу продажи')
         issue_fields.append('unit')
 
@@ -739,16 +818,19 @@ def compute_batch_majority(parsed_docs):
     return majority
 
 
-def process(s, doc_id, paid=False, majority_keys=None, *, offline_seed=False):
+def process(s, doc_id, paid=False, majority_keys=None, *, offline_seed=False, prepared=None):
     doc = s.get(Document, doc_id)
     job = one(s, Job, document_id=doc.id)
     if doc.status in ('done', 'partial') and one(s, Offer, document_id=doc.id):
         return
-    job.attempts += 1
-    job.stage, job.progress, doc.status, job.error = 'parsing', 15, 'processing', None
-    s.commit()
+    if prepared is None:
+        job.attempts += 1
+        job.stage, job.progress, doc.status, job.error = 'parsing', 15, 'processing', None
+        s.commit()
     try:
-        if offline_seed:
+        if prepared is not None:
+            parsed = prepared
+        elif offline_seed:
             from .parsing import parse_pdf
             parsed = parse_pdf(Path(doc.path), cache_dir=DATA / 'processed')
         else:
@@ -761,9 +843,11 @@ def process(s, doc_id, paid=False, majority_keys=None, *, offline_seed=False):
         doc.text = parsed.get('text', '')
         job.stage, job.progress = 'validation', 70
         s.commit()
-        doc.kind, doc.date, doc.valid_until = parsed['document_type'], parsed.get('document_date'), parsed.get('valid_until')
         from .unit_ocr import UnitReader
-        reader = UnitReader(doc.path) if not offline_seed else None
+        non_offer = parsed['document_type'] in ('other', 'non_commercial_offer')
+        if non_offer:
+            parsed = {**parsed, 'supplier': None, 'items': []}
+        reader = UnitReader(doc.path) if not (offline_seed or non_offer) else None
         supplier = parsed.get('supplier')
         if reader and supplier_problem(supplier):
             anchors = [line.strip(' #') for line in doc.text.splitlines()
@@ -793,11 +877,17 @@ def process(s, doc_id, paid=False, majority_keys=None, *, offline_seed=False):
                         crop = None
                 if crop:
                     parsed['supplier_crop'] = crop
+        if not offline_seed:
+            recover_declared_category(s, doc.text, parsed['items'])
+        for item in parsed['items']:
+            verify_scan_identity(item, reader, parsed.get('ocr'))
+        doc.kind, doc.date, doc.valid_until = parsed['document_type'], parsed.get('document_date'), parsed.get('valid_until')
         doc.details = {k: v for k, v in parsed.items() if k not in ('text', 'items')}
         doc.supplier_id = None
         if not supplier_problem(parsed.get('supplier')):
             inn = re.sub(r'\D', '', parsed.get('inn') or '')
-            identity = inn if len(inn) in (10, 12) else norm(parsed['supplier'])
+            inn = inn if len(inn) in (10, 12) else ''
+            identity = inn or norm(parsed['supplier'])
             sup = find_supplier(s, parsed['supplier'], inn or None) or add(s, Supplier, identity=identity, name=parsed['supplier'], inn=inn or None, city=parsed.get('city'))
             doc.supplier_id = sup.id
         old_products = list(s.scalars(select(Offer.product_id).where(Offer.document_id == doc.id)))
@@ -808,13 +898,15 @@ def process(s, doc_id, paid=False, majority_keys=None, *, offline_seed=False):
         if old_products:
             s.execute(delete(Product).where(Product.id.in_(old_products)))
         for i, item in enumerate(parsed['items'], 1):
-            record_item(s, doc, i, item, majority_keys=majority_keys, unit_reader=reader)
+            record_item(s, doc, i, item, majority_keys=majority_keys, unit_reader=reader, name_checked=True)
         if not parsed['items'] and doc.kind not in ('other', 'non_commercial_offer'):
             problems = ['Не удалось подтвердить товарные строки. Проверьте документ.']
             if not doc.supplier_id:
                 problems.append(supplier_problem(parsed.get('supplier')) or 'Проверьте поставщика')
             add(s, Review, document_id=doc.id, reason=' · '.join(problems))
         refresh(s, doc)
+        if non_offer:
+            job.error = 'Документ не является коммерческим предложением.'
         job.stage, job.progress, job.finished_at = doc.status, 100, datetime.now(timezone.utc).replace(tzinfo=None)
         add(s, Activity, document_id=doc.id, message=f'{doc.filename} · товарных строк: {len(parsed["items"])}')
         s.commit()
@@ -826,25 +918,102 @@ def process(s, doc_id, paid=False, majority_keys=None, *, offline_seed=False):
         s.commit()
 
 
-def process_batch(session_factory, doc_ids, paid=False):
-    """Process documents sequentially with live per-document progress updates."""
+def update_preparation(session_factory, doc_id, *, text=None, error=None):
+    with session_factory() as s:
+        doc = s.get(Document, doc_id)
+        job = one(s, Job, document_id=doc_id)
+        if error is not None:
+            doc.status = job.stage = 'error'
+            job.error = str(error)[:600]
+        elif text is None:
+            job.attempts += 1
+            job.stage, job.progress, doc.status, job.error = 'parsing', 15, 'processing', None
+        else:
+            doc.text = text
+            job.stage, job.progress = 'extraction', 45
+        s.commit()
+
+
+def publish_batch_document(session_factory, doc_id, parsed, attr_doc_counts):
+    with session_factory() as s:
+        process(s, doc_id, prepared=parsed)
+        rows = s.execute(
+            select(Product.category_id, Product.attrs)
+            .join(Offer, Offer.product_id == Product.id)
+            .where(Offer.document_id == doc_id)
+        ).all()
+        for cat_id, attrs in rows:
+            for key in (attrs or {}):
+                attr_doc_counts[(cat_id, key)].add(doc_id)
+        majority_pairs = {pair for pair, docs_seen in attr_doc_counts.items() if len(docs_seen) >= 2}
+        if majority_pairs:
+            for notice in s.scalars(select(Notification).where(
+                    Notification.kind == 'attribute_added', Notification.status == 'unread')):
+                attr = s.get(Attribute, notice.attribute_id) if notice.attribute_id else None
+                if attr and (notice.category_id, attr.key) in majority_pairs:
+                    notice.status = 'read'
+            s.commit()
+
+
+async def process_batch_async(session_factory, doc_ids, pool):
+    import httpx
+    from .llm import LLMClient
+    from .structured_extraction import parse_quotation_async, read_document
+
+    with session_factory() as s:
+        jobs = []
+        for doc_id in doc_ids:
+            doc = s.get(Document, doc_id)
+            if doc.status not in ('done', 'partial') or not one(s, Offer, document_id=doc_id):
+                jobs.append((doc_id, Path(doc.path)))
+    if not jobs:
+        return
+    loop = asyncio.get_running_loop()
+    queue = iter(jobs)
+    pending = {}
+
+    def submit_next():
+        job = next(queue, None)
+        if job is not None:
+            doc_id, path = job
+            pending[doc_id] = loop.run_in_executor(pool, read_document, path)
+
+    first_id, first_path = next(queue)
+    # Start the first document while the Windows workers import the PDF stack.
+    pending[first_id] = asyncio.create_task(asyncio.to_thread(read_document, first_path))
+    submit_next()
     attr_doc_counts = defaultdict(set)
-    for doc_id in doc_ids:
+    async with httpx.AsyncClient(timeout=70, follow_redirects=False) as http:
+        for doc_id, _ in jobs:
+            await asyncio.to_thread(update_preparation, session_factory, doc_id)
+            reading = pending.pop(doc_id)
+            try:
+                text, ocr = await reading
+            except Exception as exc:
+                submit_next()
+                await asyncio.to_thread(update_preparation, session_factory, doc_id, error=exc)
+                continue
+            submit_next()
+            try:
+                await asyncio.to_thread(update_preparation, session_factory, doc_id, text=text)
+                client = LLMClient()
+                if client.transport is None:
+                    client.http = http
+                parsed = await parse_quotation_async(client, text, ocr)
+            except Exception as exc:
+                await asyncio.to_thread(update_preparation, session_factory, doc_id, error=exc)
+                continue
+            try:
+                await asyncio.to_thread(publish_batch_document, session_factory, doc_id, parsed, attr_doc_counts)
+            except Exception as exc:
+                await asyncio.to_thread(update_preparation, session_factory, doc_id, error=exc)
+
+
+def process_batch(session_factory, doc_ids, paid=False):
+    if len(doc_ids) == 1:
         with session_factory() as s:
-            process(s, doc_id, paid=paid)
-            if len(doc_ids) > 1:
-                rows = s.execute(
-                    select(Product.category_id, Product.attrs)
-                    .join(Offer, Offer.product_id == Product.id)
-                    .where(Offer.document_id == doc_id)
-                ).all()
-                for cat_id, attrs in rows:
-                    for key in (attrs or {}):
-                        attr_doc_counts[(cat_id, key)].add(doc_id)
-                majority_pairs = {pair for pair, docs_seen in attr_doc_counts.items() if len(docs_seen) >= 2}
-                if majority_pairs:
-                    for n in s.scalars(select(Notification).where(Notification.kind == 'attribute_added', Notification.status == 'unread')):
-                        attr = s.get(Attribute, n.attribute_id) if n.attribute_id else None
-                        if attr and (n.category_id, attr.key) in majority_pairs:
-                            n.status = 'read'
-                    s.commit()
+            process(s, doc_ids[0], paid=paid)
+    elif doc_ids:
+        # PyMuPDF page and table reads are isolated in separate processes.
+        with ProcessPoolExecutor(max_workers=2) as pool:
+            asyncio.run(process_batch_async(session_factory, doc_ids, pool))

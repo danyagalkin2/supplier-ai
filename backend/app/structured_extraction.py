@@ -6,16 +6,12 @@ import re
 import tempfile
 
 from pydantic import BaseModel, ConfigDict, Field
-from docling_core.types.doc import ContentLayer
 
 from .deskew import deskew_pdf, tesseract_bin
 from .price_table import price_row, table_pages
 from .llm import LLMClient, digest
 from functools import lru_cache
-from docling.datamodel.base_models import InputFormat
-from docling.datamodel.pipeline_options import PdfPipelineOptions, TesseractCliOcrOptions, OcrMode
-from docling.document_converter import DocumentConverter, PdfFormatOption
-from .parsing import _extract_text_docling_parse, _has_text_layer
+from .parsing import _extract_text_docling_parse
 
 
 class StrictModel(BaseModel):
@@ -107,13 +103,22 @@ def repair_with_vision(client: LLMClient, image_png: bytes, *, hint: str) -> Vis
 
 
 PROMPT = '''Извлеки данные коммерческого предложения из полного текста документа.
-category — название группы товаров словами, например «Чайники электрические». Не используй код ОКПД2 или артикул как категорию.
+category — название группы товаров словами в именительном падеже. Не используй код ОКПД2 или артикул как категорию.
+Заполни category у каждой позиции, в том числе когда категория указана один раз в заголовке документа
+или раздела. Заголовок «Коммерческое предложение на поставку насосов» задаёт категорию «Насосы»
+для соответствующих позиций. Если в КП несколько групп, определи категорию отдельно для каждой строки.
+Верни null для категории только если её нельзя определить по заголовку, наименованию и описанию позиции.
 Верни все отдельные товарные позиции независимо от их категории. У каждой позиции укажи общие поля
 и все явно указанные характеристики в attributes; не ограничивайся заранее заданными категориями.
 Для измеримых характеристик возвращай числовое значение отдельно от единицы: например,
 «автоотключение через 40 мин» означает value="40", unit="мин". Сохраняй смысл и тип
 каждой характеристики, включая длительность и числовые параметры новых категорий.
 Если указаны часы или минуты, выдели длительность. Число и единицу не включай в название.
+Если один фрагмент описывает несколько характеристик, верни их отдельно. Для «экран 6.78" AMOLED»
+верни «Диагональ экрана»: value="6.78", unit="дюйм" и «Тип экрана»: value="AMOLED", unit=null.
+Для «12 ГБ RAM 256 ГБ ROM» верни «Оперативная память»: value="12", unit="ГБ" и «Встроенная память»:
+value="256", unit="ГБ". RAM/ROM обозначают вид памяти и в поле unit не входят.
+Эти примеры описывают формат. Извлекай только явно указанные сведения.
 Сохраняй буквенные и цифровые идентификаторы моделей. В таблицах | разделяет ячейки,
 пробел внутри цены может разделять тысячи. Сверяй цену, количество и итог на одной основе НДС.
 Для валюты учитывай заголовок именно этой таблицы. Сомнительный знак сам по себе валюту не определяет.
@@ -128,7 +133,12 @@ category — название группы товаров словами, нап
 
 @lru_cache(maxsize=1)
 def _tesseract_converter():
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import AcceleratorOptions, PdfPipelineOptions, TesseractCliOcrOptions, OcrMode
+    from docling.document_converter import DocumentConverter, PdfFormatOption
+
     options = PdfPipelineOptions(do_ocr=True, do_table_structure=True, images_scale=3.0,
+        accelerator_options=AcceleratorOptions(num_threads=2),
         ocr_options=TesseractCliOcrOptions(lang=['rus', 'eng'], mode=OcrMode.FULL_PAGE, scale=3.0))
     return DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
 
@@ -136,8 +146,11 @@ def _tesseract_converter():
 def read_document(path: Path) -> tuple[str, bool]:
     """Return page-marked text, without product/category regular-expression parsing."""
     path = Path(path)
-    ocr = not _has_text_layer(path)
+    native = _extract_text_docling_parse(path, require_text_layer=True)
+    ocr = not native
     if ocr:
+        from docling_core.types.doc import ContentLayer
+
         tesseract_bin()
         with tempfile.TemporaryDirectory() as tmp:
             leveled = Path(tmp) / 'leveled.pdf'
@@ -146,7 +159,7 @@ def read_document(path: Path) -> tuple[str, bool]:
         pages = [doc.export_to_markdown(page_no=p, included_content_layers={ContentLayer.BODY, ContentLayer.FURNITURE})
                  for p in sorted(doc.pages.keys())]
     else:
-        pages = table_pages(path, _extract_text_docling_parse(path).split('\f'))
+        pages = table_pages(path, native.split('\f'))
     return '\n\n'.join(f'[Страница {i}]\n{text}' for i, text in enumerate(pages, 1)), ocr
 
 
@@ -217,10 +230,22 @@ def parse_quotation(path: Path, *, on_text=None):
     if on_text:
         on_text(text)
     quotation = extract_document(LLMClient(), text, run_id='application-v1')
+    return reconcile_quotation(text, ocr, quotation)
+
+
+async def parse_quotation_async(client, text, ocr):
+    schema = Quotation.model_json_schema()
+    source_hash = hashlib.sha256(text.encode('utf-8')).hexdigest()
+    result = await client.structured_async('extraction', source_hash, text, digest(schema),
+                                           'full-document-v1:application-v1', PROMPT, schema)
+    return reconcile_quotation(text, ocr, Quotation.model_validate(result))
+
+
+def reconcile_quotation(text, ocr, quotation):
     currencies = {'руб': 'RUB', 'руб.': 'RUB', 'рубль': 'RUB', 'рублей': 'RUB', '₽': 'RUB',
                   'rub': 'RUB', 'usd': 'USD', '$': 'USD', 'eur': 'EUR', '€': 'EUR', 'cny': 'CNY', 'юань': 'CNY'}
     items = []
-    for item in quotation.items:
+    for item in quotation.items if quotation.document_type not in ('other', 'non_commercial_offer') else []:
         data = item.model_dump()
         attrs = {}
         for attr in item.attributes:

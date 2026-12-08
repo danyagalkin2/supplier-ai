@@ -203,6 +203,98 @@ def acknowledge_notifications(s, nid=None):
     _mark_read(s, nid=nid)
 
 
+def _recognition_block(offer, product, labels):
+    raw = offer.raw or {}
+    fields_to_check = set(raw.get('review_fields') or ()) if offer.status == 'review' else set()
+    status = {'valid': 'Проверено', 'review': 'Нужна проверка', 'rejected': 'Отклонено'}.get(offer.status, offer.status)
+    lines = [f'Итог позиции {offer.line} · {status}']
+    if offer.status == 'rejected':
+        return '\n'.join(lines)
+
+    def field(name, value, key):
+        if key in fields_to_check:
+            lines.append(f'{name}: требуется сверка' + (f' ({value})' if value is not None else ''))
+        elif value is not None and value != '':
+            lines.append(f'{name}: {value}')
+
+    field('Товар', product.name, 'name')
+    field('Модель', product.model, 'model')
+    field('Бренд', product.brand, 'brand')
+    currency = offer.currency
+    price = format(offer.price.normalize(), 'f') if offer.price is not None else None
+    if price is not None and currency and 'currency' not in fields_to_check:
+        price += ' ' + currency
+    field('Цена за единицу', price, 'price')
+    if 'currency' in fields_to_check:
+        field('Валюта', currency, 'currency')
+    elif offer.price_rub is not None and currency != 'RUB' and not fields_to_check & {'price', 'exchange_rate'}:
+        lines.append(f'Цена в рублях: {offer.price_rub} ₽')
+    field('Количество', raw.get('quantity'), 'quantity')
+    if raw.get('package_quantity') and raw.get('units_per_package'):
+        lines.append(f"В исходном КП: {raw['package_quantity']} {raw['package_unit']} по {raw['units_per_package']} шт.")
+    field('Единица продажи', offer.unit, 'unit')
+    field('Сумма строки', raw.get('line_total'), 'line_total')
+    if offer.rate is not None or 'exchange_rate' in fields_to_check:
+        field('Курс к рублю', offer.rate, 'exchange_rate')
+    for key, value in (product.attrs or {}).items():
+        label = labels.get(key, key)
+        display = ('Да' if value else 'Нет') if isinstance(value, bool) else value
+        lines.append(f'{label}: {display}')
+    if 'attributes' in fields_to_check:
+        for problem in (raw.get('attribute_errors') or {}).values():
+            lines.append(f'{problem["name"]}: требуется сверка')
+    return '\n'.join(lines)
+
+
+def recognition_text(document, supplier, offers, labels):
+    """Combine the page transcript and saved results without altering source evidence."""
+    if document.status in ('queued', 'processing', 'new'):
+        return None
+    if document.status == 'error':
+        return None
+    source = (document.text or '').strip()
+    pages = {}
+    markers = list(re.finditer(r'^\[Страница (\d+)\][ \t]*$', source, re.M))
+    if markers:
+        for index, marker in enumerate(markers):
+            start = 0 if index == 0 else marker.start()
+            end = markers[index + 1].start() if index + 1 < len(markers) else len(source)
+            pages[int(marker[1])] = source[start:end].strip()
+    elif source:
+        pages = {index: text.strip() for index, text in enumerate(source.split('\f'), 1)}
+
+    blocks = {}
+    for offer, product in offers:
+        page_no = offer.page or 1
+        pages.setdefault(page_no, f'[Страница {page_no}]')
+        blocks.setdefault(page_no, []).append((offer.evidence, _recognition_block(offer, product, labels)))
+
+    result = []
+    if supplier:
+        result.append(f'Поставщик после проверки: {supplier.name}')
+    elif document.status in ('review', 'partial'):
+        result.append('Поставщик: требуется сверка')
+    for page_no, page in sorted(pages.items()):
+        insertions = {}
+        for evidence, block in blocks.get(page_no, ()):
+            if evidence and page.count(evidence) == 1:
+                end = page.index(evidence) + len(evidence)
+            else:
+                end = len(page)
+            # Insert after the physical line, keeping any remaining source text intact.
+            line_end = page.find('\n', end)
+            insertions.setdefault(len(page) if line_end < 0 else line_end, []).append(block)
+        start = 0
+        parts = []
+        for end, notes in sorted(insertions.items()):
+            parts.append(page[start:end].strip())
+            parts.extend(notes)
+            start = end
+        parts.append(page[start:].strip())
+        result.append('\n\n'.join(filter(None, parts)))
+    return '\n\n'.join(filter(None, result))
+
+
 def review_attributes(s, offer, product, reason):
     raw = offer.raw or {}
     if 'attribute_errors' in raw:

@@ -24,6 +24,11 @@ def test_authenticated_upload_review_retry_export(tmp_path, monkeypatch):
             on_text(parsed['text'])
         return parsed
     monkeypatch.setattr(structured_extraction, 'parse_quotation', demo_response)
+    def demo_batch(factory, ids, paid=False):
+        for doc_id in ids:
+            with factory() as s:
+                ingest.process(s, doc_id, paid=paid)
+    monkeypatch.setattr(main, 'process_batch', demo_batch)
     auth.set_password('TemporaryTestPassword')
     filename = 'A-multiple.pdf'
     contents = (Path('demo/synthetic_documents') / filename).read_bytes()
@@ -143,3 +148,107 @@ def test_upload_uses_complete_model_response_and_preserves_input_on_api_failure(
         assert row['status'] == 'error' and 'Проверочная ошибка API' in row['error']
         assert c.get(f'/api/documents/{doc}/pdf').content == contents
         assert c.get(f'/api/documents/{doc}/items').json()[0]['name'] == 'Автомобиль Тест'
+
+
+def test_upload_accepts_multiple_pdfs_as_one_batch(tmp_path, monkeypatch):
+    db = make_engine('sqlite:///' + str(tmp_path / 'multi.db'))
+    Base.metadata.create_all(db)
+    monkeypatch.setattr(main, 'SessionLocal', sessionmaker(db, expire_on_commit=False))
+    monkeypatch.setattr(files, 'DATA', tmp_path)
+    monkeypatch.setattr(auth, 'PASSWORD_FILE', tmp_path / 'pw')
+    auth.set_password('TemporaryTestPassword')
+    batches = []
+    monkeypatch.setattr(main, 'work', batches.append)
+    pdfs = Path('demo/synthetic_documents')
+    first = (pdfs / 'A-multiple.pdf').read_bytes()
+    second = (pdfs / 'B-attribute.pdf').read_bytes()
+    with TestClient(main.app) as client:
+        client.post('/api/login', json={'username': 'admin', 'password': 'TemporaryTestPassword'})
+        response = client.post('/api/documents', files=[
+            ('file', ('первый.pdf', first, 'application/pdf')),
+            ('file', ('второй.pdf', second, 'application/pdf')),
+            ('file', ('повтор.pdf', first, 'application/pdf')),
+        ])
+        assert response.status_code == 200
+        batch = response.json()
+        assert batch['queued'] == 2 and batch['duplicates'] == 1
+        assert [d['filename'] for d in batch['documents']] == ['первый.pdf', 'второй.pdf', 'повтор.pdf']
+        ids = [d['id'] for d in batch['documents']]
+        assert ids[2] == ids[0] and batches == [ids[:2]]
+
+
+def test_paid_search_keeps_product_family_before_sorting(tmp_path, monkeypatch):
+    from backend.app import paid
+    from backend.app.db import Document, Offer, Product
+
+    db = make_engine('sqlite:///' + str(tmp_path / 'paid-search.db'))
+    Base.metadata.create_all(db)
+    factory = sessionmaker(db, expire_on_commit=False)
+    monkeypatch.setattr(main, 'SessionLocal', factory)
+    monkeypatch.setattr(auth, 'PASSWORD_FILE', tmp_path / 'pw')
+    auth.set_password('TemporaryTestPassword')
+    with factory() as s:
+        cat = ingest.category(s, 'Смартфоны', 'active')
+        ingest.define(s, cat, 'storage_gb', 'Встроенная память', 'integer', 'ГБ')
+        ingest.define(s, cat, 'display_type', 'Тип экрана', 'string')
+        doc = ingest.add(s, Document, filename='demo.pdf', path='/demo.pdf', file_hash='fixture', status='done')
+        for n, (name, storage) in enumerate([('Other One', 256)] * 5 + [
+            ('Acme Nova 15', 128), ('Acme Nova 16', 256)], 1):
+            product = ingest.add(s, Product, name=name, category_id=cat.id, attrs={'storage_gb': storage, 'display_type': 'OLED' if 'Nova' in name else 'IPS'})
+            ingest.add(s, Offer, document_id=doc.id, product_id=product.id, line=n, price_rub=n, status='valid')
+        s.commit()
+    plan = dict(category='Смартфоны', product_term=None, unresolved=[],
+                filters=[dict(key='storage_gb', operator='gt', value='128')])
+    monkeypatch.setattr(paid, 'understand', lambda s, query: plan)
+    with TestClient(main.app) as client:
+        client.post('/api/login', json={'username': 'admin', 'password': 'TemporaryTestPassword'})
+        result = client.post('/api/search/understand', params={'q': 'Nova с памятью больше 128 ГБ'}).json()
+        assert [row['name'] for row in result['results']] == ['Acme Nova 16']
+        assert result['filters'][0]['label'] == 'Встроенная память'
+        assert result['filters'][-1]['value'] == 'nova'
+        plan['product_term'] = 'Nova 99'
+        result = client.post('/api/search/understand', params={'q': 'Nova 99 с памятью больше 128 ГБ'}).json()
+        assert result['results'] == []
+
+        plan.update(product_term='телефонов', filters=[dict(key='display_type', operator='eq', value='OLED')])
+        query = 'Мне нужны топ-5 телефонов с OLED экраном.'
+        local = client.get('/api/search', params={'q': query}).json()
+        paid_result = client.post('/api/search/understand', params={'q': query}).json()
+        for result in (local, paid_result):
+            assert [row['name'] for row in result['results']] == ['Acme Nova 15', 'Acme Nova 16']
+            assert [f['attribute'] for f in result['filters']] == ['display_type']
+
+
+def test_paid_search_accepts_price_as_builtin_filter(tmp_path, monkeypatch):
+    from backend.app import paid
+    from backend.app.db import Document, Offer, Product
+
+    db = make_engine('sqlite:///' + str(tmp_path / 'paid-price.db'))
+    Base.metadata.create_all(db)
+    factory = sessionmaker(db, expire_on_commit=False)
+    monkeypatch.setattr(main, 'SessionLocal', factory)
+    monkeypatch.setattr(auth, 'PASSWORD_FILE', tmp_path / 'pw')
+    auth.set_password('TemporaryTestPassword')
+    with factory() as s:
+        cat = ingest.category(s, 'Тостеры и сэндвич-мейкеры', 'active')
+        ingest.define(s, cat, 'power_w', 'Мощность', 'number', 'Вт')
+        doc = ingest.add(s, Document, filename='demo.pdf', path='/demo.pdf', file_hash='fixture', status='done')
+        for n, (power, price) in enumerate([(800, 2000), (850, 3500), (950, 4000)], 1):
+            product = ingest.add(s, Product, name=f'Тостер {n}', category_id=cat.id, attrs={'power_w': power})
+            ingest.add(s, Offer, document_id=doc.id, product_id=product.id, line=n, price_rub=price, status='valid')
+        s.commit()
+
+    def structured(*args):
+        return dict(category='Тостеры и сэндвич-мейкеры', product_term=None, unresolved=[],
+                    filters=[dict(key='power_w', operator='gte', value='850'),
+                             dict(key='price', operator='lte', value='3500')])
+
+    from types import SimpleNamespace
+    monkeypatch.setattr(paid, 'LLMClient', lambda: SimpleNamespace(structured=structured))
+    with TestClient(main.app) as client:
+        client.post('/api/login', json={'username': 'admin', 'password': 'TemporaryTestPassword'})
+        result = client.post('/api/search/understand', params={
+            'q': 'Тостеры и сэндвич-мейкеры, мощность от 850 Вт, цена до 3500 рублей',
+        }).json()
+        assert [row['name'] for row in result['results']] == ['Тостер 2']
+        assert result['filters'][-1]['attribute'] == 'price_rub'

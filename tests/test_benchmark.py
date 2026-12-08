@@ -28,6 +28,21 @@ def test_permutation_duplicates_and_empty_answer():
     assert score(reference, [])["set_points"] == 0
 
 
+def test_live_reference_orders_price_ties_and_applies_pdf_corrections():
+    def search(query):
+        return {"results": []}
+
+    report = evaluate(search, corpus={"documents": 32}, catalog_reference=True)
+    queries = {row["id"]: row for row in report["queries"]}
+    for query_id, ranks, docs in [
+        ("Q3", [4, 5], ["КП_0002", "КП_0004"]),
+        ("Q4", [2, 3, 4, 5], ["КП_0003", "КП_0010", "КП_0022", "КП_0006"]),
+        ("Q5", [1, 2], ["КП_0011", "КП_0017"]),
+    ]:
+        positions = queries[query_id]["positions"]
+        assert [positions[rank - 1]["expected"][0]["document"] for rank in ranks] == docs
+
+
 def test_original_baselines_and_summary_discrepancy():
     cases = read_json(EVALUATION / "datasets/queries.json")["queries"]
     teams = read_json(EVALUATION / "baselines/historical.json")["teams"]
@@ -64,9 +79,8 @@ def test_benchmark_uses_phone_fixture_for_excel_reference():
 
 def test_synthetic_phone_documents_preserve_dollar_prices_and_exchange_rate():
     from backend.app.parsing import parse_pdf
-    from demo.scripts.generate_benchmark_phones import DEST, generate
+    from demo.scripts.generate_benchmark_phones import DEST
 
-    generate()
     parsed = parse_pdf(DEST / "КП_0020_ДЕМО_смартфоны.pdf")
     oneplus = next(item for item in parsed["items"] if item["name"] == "OnePlus 13")
 

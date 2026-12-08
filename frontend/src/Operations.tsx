@@ -26,7 +26,7 @@ type NotificationRow = {
 };
 type SchemaData = { categories: Category[]; candidates: Candidate[]; notifications?: NotificationRow[] };
 type Review = { id: number; document_id: number; offer_id?: number; filename: string; reason: string;
-  evidence?: string; scanned_text?: string; ocr?: boolean; doc_date?: string; page?: number; name?: string; category?: string;
+  evidence?: string; scanned_text?: string; recognized_text?: string|null; document_status?: string; ocr?: boolean; doc_date?: string; page?: number; name?: string; category?: string;
   price?: string; currency?: string; exchange_rate?: string; suggested_price?: string | null; suggested_reason?: string | null;
   supplier?: string; quantity?:string; line_total?:string; category_id?:number; field_crops?:Record<string,string>; supplier_known?: boolean; suppliers?: string[]; unit?: string; attribute_errors?:Record<string,{name:string;unit?:string;number?:string;crop?:string;value:unknown}>; review_fields?: string[] };
 
@@ -99,7 +99,7 @@ function DocumentDetail({doc,onChange}:{doc:DocumentRow;onChange:()=>Promise<voi
     {['processing','queued','new'].includes(doc.status)&&<div role="status" className="op-progress">
       {statusLabel(doc.stage)} · {doc.progress??0}% <progress max="100" value={doc.progress??0}/></div>}
     <Notice error>{doc.error||error||detail.error}</Notice>
-    <div className="op-tabs">{[['items','Позиции'],['pdf','Оригинал']].map(([key,label])=>
+    <div className="op-tabs">{[['items','Позиции'],['pdf',/\.(docx|eml)$/i.test(doc.filename)?'Предпросмотр':'Оригинал']].map(([key,label])=>
       <button type="button" className={tab===key?'selected':''} key={key} onClick={()=>setTab(key)}>{label}</button>)}</div>
     {tab==='pdf'?<iframe className="op-pdf" title={'Оригинал '+doc.filename} src={pdf(doc.id)}/>:
       detail.data===null?<p className="muted">Загрузка позиций…</p>:detail.data.length===0?<Empty>Извлечённых позиций пока нет</Empty>:
@@ -109,6 +109,7 @@ function DocumentDetail({doc,onChange}:{doc:DocumentRow;onChange:()=>Promise<voi
         <PdfLink id={doc.id} page={item.page}/>
       </details>)}</div>}
     <div className="op-footer"><PdfLink id={doc.id}/>
+      {/\.(docx|eml)$/i.test(doc.filename)&&<a className="btn" href={'/api/documents/'+doc.id+'/original'} download>Скачать оригинал</a>}
       {!['processing','queued','new'].includes(doc.status)&&<button className="btn" disabled={busy||(doc.attempts??0)>=4} onClick={retry}><RefreshCw size={15}/> Повторить обработку</button>}</div>
   </section>;
 }
@@ -121,10 +122,11 @@ export function Documents(){
   const file=useRef<HTMLInputElement>(null);
   const pending=data?.some(d=>['queued','processing','new'].includes(d.status));
   useEffect(()=>{if(!pending)return;const id=window.setInterval(()=>void reload(),1400);return ()=>clearInterval(id);},[pending,reload]);
-  async function upload(f?:File){
-    if(!f||busy)return;
+  async function upload(files:FileList|null){
+    if(!files?.length||busy)return;
     setBusy(true);setFailure('');setNotice('');
-    try{const body=new FormData();body.append('file',f);
+    try{const body=new FormData();
+      for(const picked of Array.from(files))body.append('file',picked);
       const response=await api('/api/documents',{method:'POST',body});
       setQuery('');setState('');await reload();
       const first=response.documents?.[0];
@@ -136,10 +138,10 @@ export function Documents(){
   const rows=(data||[]).filter(d=>(!state||d.status===state)&&d.filename.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const doc=rows.find(d=>d.id===selected)||rows[0];
   return <div className="op-workspace">
-    <div className="op-upload" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void upload(e.dataTransfer.files[0]);}}>
-      <div className="op-icon"><Upload size={22}/></div><div><h3>Загрузить предложение</h3><p>Перетащите PDF или ZIP в эту область</p></div>
-      <input ref={file} type="file" accept=".pdf,.zip" hidden onChange={e=>void upload(e.target.files?.[0])}/>
-      <button className="btn primary" disabled={busy} onClick={()=>file.current?.click()}>{busy?'Загрузка…':'Выбрать файл'}</button></div>
+    <div className="op-upload" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void upload(e.dataTransfer.files);}}>
+      <div className="op-icon"><Upload size={22}/></div><div><h3>Загрузить предложения</h3><p>Перетащите PDF, DOCX, EML, ZIP или RAR</p></div>
+      <input ref={file} type="file" accept=".pdf,.docx,.eml,.zip,.rar" multiple hidden onChange={e=>void upload(e.target.files)}/>
+      <button className="btn primary" disabled={busy} onClick={()=>file.current?.click()}>{busy?'Загрузка…':'Выбрать файлы'}</button></div>
     <Notice error>{error||failure}</Notice><Notice>{notice}</Notice>
     <div className="op-split"><section className="panel op-list">
       <div className="op-listhead"><h3>Документы</h3><span className="op-count">{data?.length??'…'}</span></div>
@@ -314,7 +316,7 @@ export function Schema(){
 
 function Correction({review,onChange}:{review:Review;onChange:()=>Promise<void>}){
   const [fields,setFields]=useState({name:review.name||'',quantity:review.quantity||'',line_total:review.line_total||'',supplier:review.supplier_known ? review.supplier||'' : '',price:review.price??'',currency:review.currency||(review.offer_id?'':'RUB'),exchange_rate:review.exchange_rate??'',unit:review.unit||'шт',evidence:review.evidence||''});
-  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[view,setView]=useState<'evidence'|'scan'|'pdf'>('evidence');
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[view,setView]=useState<'evidence'|'recognized'|'scan'|'pdf'>('evidence');
   function update(key:keyof typeof fields,value:string){setFields(prev=>({...prev,[key]:value}));}
   const [attributes,setAttributes]=useState<Record<string,string>>(Object.fromEntries(Object.entries(review.attribute_errors||{}).map(([k,v])=>[k,String(v.value??'')])));
   async function submit(action:'approve'|'reject', overridePrice?:string){
@@ -359,10 +361,14 @@ function Correction({review,onChange}:{review:Review;onChange:()=>Promise<void>}
     <div className="op-evidence">
       <div className="op-tabs">
         <button type="button" className={view==='evidence'?'selected':''} onClick={()=>setView('evidence')}>Строка в документе</button>
-        <button type="button" className={view==='scan'?'selected':''} onClick={()=>setView('scan')}>Всё распознанное</button>
+        <button type="button" className={view==='recognized'?'selected':''} onClick={()=>setView('recognized')}>Всё распознанное</button>
+        <button type="button" className={view==='scan'?'selected':''} onClick={()=>setView('scan')}>Первичный текст</button>
         <button type="button" className={view==='pdf'?'selected':''} onClick={()=>setView('pdf')}>Оригинал PDF</button>
       </div>
       {view==='pdf'?<iframe className="op-pdf" title="Исходная страница" src={pdf(review.document_id,review.page)}/>:
+        view==='recognized'?<blockquote>{review.recognized_text || (['queued','processing','new'].includes(review.document_status||'')
+          ?'Итог появится после завершения обработки.'
+          :'Итог распознавания недоступен. Откройте первичный текст или PDF.')}</blockquote>:
         view==='scan'?<div><blockquote onMouseUp={()=>{const selection=window.getSelection()?.toString().trim();if(needs('evidence')&&selection&&review.scanned_text?.includes(selection))update('evidence',selection);}}>{review.scanned_text||'Распознанный текст пуст. Откройте оригинал PDF.'}</blockquote>{needs('evidence')&&<small>Выделите строку с товаром и ценой мышкой, чтобы подставить её в проверку.</small>}</div>:
         <blockquote>{review.evidence||'Строка не сопоставилась автоматически. Откройте «Всё распознанное» или «Оригинал PDF».'}</blockquote>}
     </div>
@@ -378,7 +384,7 @@ function Correction({review,onChange}:{review:Review;onChange:()=>Promise<void>}
     {needs('currency')&&<label className={review.field_crops?.currency?'op-field-has-crop':''}>{label('currency','Валюта')}{fragment('Валюта',review.field_crops?.currency)}<select required value={fields.currency} onChange={e=>update('currency',e.target.value)}><option value="">Выберите валюту</option>{['RUB','USD','EUR','CNY'].map(c=><option key={c}>{c}</option>)}</select></label>}
     {fields.currency && fields.currency!=='RUB'&&(needs('exchange_rate')||needs('currency'))&&<label className={review.field_crops?.exchange_rate?'op-field-has-crop':''}>{label('exchange_rate','Курс из документа')}{fragment('Курс из документа',review.field_crops?.exchange_rate)}<input inputMode="decimal" value={fields.exchange_rate} onChange={e=>update('exchange_rate',e.target.value)} required/></label>}
     {needs('unit')&&<label className={review.field_crops?.unit?'op-field-has-crop':''}>{label('unit','Единица продажи')}{fragment('Единица продажи',review.field_crops?.unit)}<input value={fields.unit} onChange={e=>update('unit',e.target.value)} required/></label>}
-    {needs('evidence')&&<label className="op-evidence-field">{label('evidence','Строка с товаром и ценой')}{fragment('Строка с товаром и ценой',review.field_crops?.evidence)}<textarea value={fields.evidence} onChange={e=>update('evidence',e.target.value)} placeholder="Выделите нужную строку на вкладке «Всё распознанное» или скопируйте её сюда" required/></label>}</div>
+    {needs('evidence')&&<label className="op-evidence-field">{label('evidence','Строка с товаром и ценой')}{fragment('Строка с товаром и ценой',review.field_crops?.evidence)}<textarea value={fields.evidence} onChange={e=>update('evidence',e.target.value)} placeholder="Выделите нужную строку на вкладке «Первичный текст» или скопируйте её сюда" required/></label>}</div>
     {Object.entries(review.attribute_errors||{}).map(([key,attr])=><label className="op-attr-correction" key={key}>{attr.number ? 'Единица измерения · '+attr.name+' · '+attr.number : attr.name}{review.category_id&&!key.startsWith('unit:')&&<a href={'#schema?category='+review.category_id+'&attribute='+encodeURIComponent(key)}>Открыть характеристику</a>}{fragment(attr.name,attr.crop)}{attr.unit?' ('+attr.unit+')':''}<input required value={attributes[key]||''} onChange={e=>setAttributes({...attributes,[key]:e.target.value})}/></label>)}
     <Notice error>{error}</Notice><div className="op-actions"><button className="btn primary" disabled={busy}>Сохранить и утвердить</button>
     {!review.offer_id&&<button type="button" className="btn" disabled={busy} onClick={()=>void retry()}>Повторить извлечение</button>}

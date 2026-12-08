@@ -17,6 +17,7 @@ type Query = {
 type Report = {
   generated_at: string; note: string; preparation?: {seconds: number}
   corpus: {documents: number; file: string; ocr?: number}; comparison: Team[]; queries: Query[]
+  reference_note?: string | null
 }
 
 const num = (v: number, digits = 1) => v.toLocaleString('ru-RU', {maximumFractionDigits: digits})
@@ -53,7 +54,7 @@ function QueryDetail({q, index, teams}: {q: Query; index: number; teams: Team[]}
     <div className="q-detail">
       {q.warnings?.length > 0 && <p>{q.warnings.join('. ')}</p>}
       <div className="q-scroll"><table className="table">
-        <thead><tr><th>Место</th><th>Эталон Excel</th><th>Supplier AI</th><th>Проверка</th></tr></thead>
+        <thead><tr><th>Место</th><th>Эталон</th><th>Supplier AI</th><th>Проверка</th></tr></thead>
         <tbody>{q.positions.map(p => <tr key={p.rank}><td>{p.rank}</td>
           <td>{p.expected.map(offerLabel).join(' или ')}</td>
           <td>{p.actual ? offerLabel(p.actual) : '—'}</td><td>{p.reason}</td></tr>)}</tbody>
@@ -130,6 +131,7 @@ export default function Quality() {
             <td>{t.metric} · {t.source}</td></tr>)}</tbody>
         </table></div>
         <p className="muted q-note">У Школы 21 в сводке Excel указано 14/25 (56%). Сумма оценок по запросам даёт 12/25 (48%).</p>
+        {report.reference_note && <p className="muted q-note">{report.reference_note}</p>}
       </section>
       <div className="q-grid"><Chart teams={report.comparison} /><Chart teams={report.comparison} time /></div>
       <section className="card panel q-panel">

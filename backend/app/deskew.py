@@ -1,6 +1,7 @@
 """Orientation detection and fine deskew correction for scanned PDF pages."""
 from io import BytesIO
 from pathlib import Path
+import os
 import re
 import shutil
 import subprocess
@@ -14,9 +15,18 @@ def tesseract_bin() -> str:
     found = shutil.which('tesseract')
     if found:
         return found
-    for candidate in ('/opt/homebrew/bin/tesseract', '/usr/local/bin/tesseract'):
-        if Path(candidate).is_file():
-            return candidate
+    if os.name == 'nt':
+        root = Path(__file__).resolve().parents[2]
+        candidates = [
+            root / 'data/tools/tesseract/tesseract.exe',
+            Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Tesseract-OCR/tesseract.exe',
+        ]
+    else:
+        candidates = [Path('/opt/homebrew/bin/tesseract'), Path('/usr/local/bin/tesseract')]
+    for candidate in candidates:
+        if candidate.is_file():
+            os.environ['PATH'] = str(candidate.parent) + os.pathsep + os.environ.get('PATH', '')
+            return str(candidate)
     raise RuntimeError('Для сканов установите Tesseract OCR и языковые данные rus и eng.')
 
 

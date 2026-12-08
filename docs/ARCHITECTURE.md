@@ -1,6 +1,6 @@
 # Устройство системы
 
-FastAPI обслуживает React-приложение и защищённый API с одного origin. Для демонстрации на Mac используется PostgreSQL с JSONB. SQLAlchemy также поддерживает SQLite для изолированного benchmark и тестов. Alembic создаёт таблицы. Результаты OpenRouter и журнал стоимости находятся в отдельном постоянном SQLite-файле.
+FastAPI обслуживает React-приложение и защищённый API с одного origin. Для демонстрации на Mac используется PostgreSQL с JSONB. SQLAlchemy также поддерживает SQLite для изолированного benchmark и тестов. Alembic создаёт таблицы. Результаты Polza.ai и журнал стоимости находятся в отдельном постоянном SQLite-файле.
 
 ```mermaid
 flowchart LR

@@ -1,3 +1,4 @@
+from collections import defaultdict
 import csv
 import io
 import json
@@ -14,15 +15,16 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from starlette.concurrency import run_in_threadpool
 from . import auth
-from .catalog import attribute_labels_map, offers_stmt, run_filters, search, serialize
+from .catalog import attribute_labels_map, offers_stmt, product_scope, run_filters, search, serialize
 from .db import (DATA,ROOT, Activity,Attribute,Candidate,Category,Document,Job,Notification,Offer,Product,
                  Review,SessionLocal,Supplier)
 from .files import MAX_BYTES,store_upload
 from .ingest import supplier_problem,definitions,notification_visible,one,process_batch,register
 from .llm import LLMClient,LLMError
-from .normalization import infer,norm,stem_tokens
-from .review import review_attributes,acknowledge_notifications,attribute_decision,candidate_decision,category_decision,review_decision
+from .normalization import infer,norm,stem_tokens,suggested_unit_price
+from .review import recognition_text,review_attributes,acknowledge_notifications,attribute_decision,candidate_decision,category_decision,review_decision
 
 write_lock=threading.RLock()
 worker_lock=threading.Lock()
@@ -154,10 +156,20 @@ def paid_search(q:str=Query(min_length=1,max_length=1200),actual_only:bool=False
     start=time.monotonic()
     plan=understand(s,q)
     cat=one(s,Category,name=plan['category'],status='active')
-    filters=[dict(attribute=f['key'],label=f['key'],operator=f['operator'],value=f['value']) for f in plan['filters']]
-    return dict(category=plan['category'],filters=filters,warnings=plan['unresolved'],
-                results=run_filters(s,cat,filters,actual_only=actual_only,include_undated=include_undated) if cat and not plan['unresolved'] else [],
-                actual_only=actual_only,include_undated=include_undated,seconds=time.monotonic()-start)
+    registry = {a.key: a for a in definitions(s, cat)} if cat else {}
+    labels = {key: (attr.name, attr.unit) for key, attr in registry.items()}
+    labels['price_rub'] = ('Цена', '₽')
+    filters = [dict(attribute=f['key'], label=labels[f['key']][0], unit=labels[f['key']][1],
+                    operator=f['operator'], value=f['value']) for f in plan['filters']]
+    product_ids, terms = None, []
+    if cat and not plan['unresolved']:
+        product_ids, terms = product_scope(s, cat, q, plan.get('product_term'))
+    results = run_filters(s, cat, filters,
+                          actual_only=actual_only, include_undated=include_undated,
+                          product_ids=product_ids) if cat and not plan['unresolved'] else []
+    filters.extend(dict(attribute='product_name', label='Название', operator='contains', value=term) for term in terms)
+    return dict(category=plan['category'], filters=filters, warnings=plan['unresolved'], results=results,
+                actual_only=actual_only, include_undated=include_undated, seconds=time.monotonic()-start)
 
 
 @router.get('/search/export')
@@ -203,24 +215,48 @@ def pdf(id:int,s=Depends(session)):
     path=Path(d.path).resolve()
     if not any(path.is_relative_to((DATA/p).resolve()) for p in ('raw','uploads')) or not path.is_file():
         raise HTTPException(404,'Файл отсутствует в хранилище')
-    return FileResponse(path,media_type='application/pdf',filename=d.filename,content_disposition_type='inline')
+    return FileResponse(path,media_type='application/pdf',filename=Path(d.filename).with_suffix('.pdf').name,
+                        content_disposition_type='inline')
 
 
-@router.post('/documents')
-async def upload(tasks:BackgroundTasks,file:UploadFile=File(...),s=Depends(session)):
-    contents=await file.read(MAX_BYTES+1)
-    saved=store_upload(file.filename or '',contents)
-    result,ids=[],[]
-    with write_lock:
-        for name,path in saved:
-            doc,new=register(s,path,name)
-            result.append(dict(id=doc.id,filename=name,duplicate=not new))
+@router.get('/documents/{id}/original')
+def original_document(id:int,s=Depends(session)):
+    doc=required(s,Document,id)
+    suffix=Path(doc.filename).suffix.lower()
+    if suffix not in ('.docx','.eml'):
+        return pdf(id,s)
+    path=Path(doc.path).with_suffix(suffix).resolve()
+    if not path.is_relative_to((DATA/'uploads').resolve()) or not path.is_file():
+        raise HTTPException(404,'Оригинал отсутствует в хранилище')
+    return FileResponse(path,filename=doc.filename,content_disposition_type='attachment')
+
+
+def register_upload(saved):
+    result, ids = [], []
+    with write_lock, SessionLocal() as s:
+        for name, path in saved:
+            doc, new = register(s, path, name)
+            result.append(dict(id=doc.id, filename=name, duplicate=not new))
             if new:
                 ids.append(doc.id)
         s.commit()
+    return result, ids
+
+
+@router.post('/documents')
+async def upload(tasks: BackgroundTasks, file: list[UploadFile] = File(...)):
+    saved = []
+    for upload_file in file:
+        filename = upload_file.filename or ''
+        contents = await upload_file.read(MAX_BYTES + 1)
+        try:
+            saved.extend(await run_in_threadpool(store_upload, filename, contents))
+        except ValueError as exc:
+            raise ValueError(f'Файл «{filename}»: {exc}') from exc
+    result, ids = await run_in_threadpool(register_upload, saved)
     if ids:
-        tasks.add_task(work,ids)
-    return dict(documents=result,queued=len(ids),duplicates=len(result)-len(ids))
+        tasks.add_task(work, ids)
+    return dict(documents=result, queued=len(ids), duplicates=len(result) - len(ids))
 
 
 @router.post('/documents/{id}/retry')
@@ -323,18 +359,35 @@ def reviews(s=Depends(session)):
     rows=s.execute(select(Review,Document,Offer,Product,Category,Supplier).join(Document,Document.id==Review.document_id)
         .outerjoin(Offer,Offer.id==Review.offer_id).outerjoin(Product,Product.id==Offer.product_id)
         .outerjoin(Category,Category.id==Product.category_id)
-        .outerjoin(Supplier,Supplier.id==Document.supplier_id).where(Review.status=='pending').order_by(Review.id.desc()))
+        .outerjoin(Supplier,Supplier.id==Document.supplier_id).where(Review.status=='pending').order_by(Review.id.desc())).all()
+    documents = {d.id: (d, sup) for _, d, _, _, _, sup in rows}
+    offers = defaultdict(list)
+    if documents:
+        for offer, product in s.execute(select(Offer, Product).join(Product).where(
+                Offer.document_id.in_(documents)).order_by(Offer.document_id, Offer.line)):
+            offers[offer.document_id].append((offer, product))
+    labels = attribute_labels_map(s) if documents else {}
+    recognized = {key: recognition_text(d, sup, offers[key], labels)
+                  for key, (d, sup) in documents.items()}
     known_suppliers=list(dict.fromkeys(s.scalars(select(Supplier.name).order_by(Supplier.name))))
+    suggestions = {}
+    for _, _, offer, _, _, _ in rows:
+        raw = offer.raw or {} if offer else {}
+        if offer and raw.get('suggested_price'):
+            suggestion = suggested_unit_price(raw.get('line_total'), raw.get('quantity'), offer.unit)
+            if suggestion is not None:
+                suggestions[offer.id] = str(suggestion)
     return [dict(
         id=r.id,document_id=d.id,filename=d.filename,offer_id=r.offer_id,reason=r.reason,
         evidence=o.evidence if o else (d.text or '')[:2000],scanned_text=d.text or '',
+        recognized_text=recognized[d.id],document_status=d.status,
         ocr=bool((d.details or {}).get('ocr')),doc_date=d.date,
         page=o.page if o else 1,name=p.name if p else None,category=cat.name if cat else None,
         price=str(o.price) if o and o.price is not None else None,currency=o.currency if o else 'RUB',
         exchange_rate=str(o.rate) if o and o.rate else None,
         quantity=(o.raw or {}).get('quantity') if o else None,
         line_total=(o.raw or {}).get('line_total') if o else None,
-        suggested_price=(o.raw or {}).get('suggested_price') if o else None,
+        suggested_price=suggestions.get(o.id) if o else None,
         suggested_reason=(o.raw or {}).get('suggested_reason') if o else None,
         attribute_errors=review_attributes(s,o,p,r.reason) if o else {},
         review_fields=(o.raw or {}).get('review_fields', []) if o else (['name', 'price'] + (['supplier'] if not d.supplier_id else [])),
@@ -389,7 +442,7 @@ def run_quality(s=Depends(session)):
         'ocr':sum(bool((d.details or {}).get('ocr')) for d in docs),
         'offers':phone_offers,
     }
-    report=evaluate(lambda q:search(s,q,limit=5),corpus=corpus)
+    report=evaluate(lambda q:search(s,q,limit=5),corpus=corpus,catalog_reference=True)
     out=_quality_report_path()
     out.parent.mkdir(parents=True,exist_ok=True)
     out.write_text(json.dumps(report,ensure_ascii=False,indent=2,default=str),encoding='utf-8')

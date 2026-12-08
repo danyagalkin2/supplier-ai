@@ -9,6 +9,7 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from itertools import groupby
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import perf_counter
@@ -127,9 +128,29 @@ def historical(cases, teams):
     return comparisons
 
 
-def evaluate(search_fn, *, corpus, preparation=None):
+def ranked_reference(positions):
+    """Preserve price direction and apply the filename order within equal prices."""
+    ranked = []
+    for _, group in groupby(positions, key=lambda options: tuple(sorted({Decimal(o["price_rub"]) for o in options}))):
+        ranked.extend(sorted(group, key=lambda options: min(o["document"] for o in options)))
+    return ranked
+
+
+def evaluate(search_fn, *, corpus, preparation=None, catalog_reference=False):
     fixture = read_json(EVALUATION / "datasets/queries.json")
-    cases = fixture["queries"]
+    correction = read_json(EVALUATION / "datasets/catalog-correction.json") if catalog_reference else None
+    cases = []
+    for case in fixture["queries"]:
+        positions = case["expected"]
+        change = correction["queries"].get(case["id"]) if correction else None
+        if change:
+            removed = [change["remove"]]
+            if removed not in positions:
+                raise ValueError("Строка для корректировки отсутствует в эталоне Excel")
+            positions = [slot for slot in positions if slot != removed] + [[change["append"]]]
+        if correction:
+            positions = [[min(slot, key=lambda offer: offer["document"])] for slot in positions]
+        cases.append({**case, "expected": ranked_reference(positions)})
     teams = read_json(EVALUATION / "baselines/historical.json")["teams"]
     rows = []
     for case in cases:
@@ -149,10 +170,13 @@ def evaluate(search_fn, *, corpus, preparation=None):
         "name": "Supplier AI", "points": points, "exact_points": points, "maximum": maximum,
         "ratio": points / maximum, "set_points": sum(q["set_points"] for q in rows),
         "seconds": sum(q["seconds"] for q in rows) / len(rows),
-        "metric": "Exact Top-5 Position Match", "source": "Локальный поиск на полном доступном архиве",
+        "metric": "Exact Top-5 Position Match",
+        "source": "Сверенный эталон по исходным КП" if correction else "Локальный поиск на полном доступном архиве",
         "summary_text": None, "summary_source": None,
     })
-    return {"generated_at": datetime.now(timezone.utc).isoformat(), "note": CORPUS_NOTE,
+    return {"generated_at": datetime.now(timezone.utc).isoformat(),
+            "note": correction["note"] if correction else CORPUS_NOTE,
+            "reference_note": correction["note"] if correction else None,
             "source": fixture["source"], "corpus": corpus, "preparation": preparation,
             "comparison": comparison, "queries": rows}
 

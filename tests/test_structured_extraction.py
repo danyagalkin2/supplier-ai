@@ -22,9 +22,9 @@ def test_full_text_structured_repeated_calls_and_cost(tmp_path):
         requests.append(payload)
         assert 'Поставщик АО Тест' in payload['messages'][1]['content']
         assert payload['response_format']['json_schema']['schema'] == Quotation.model_json_schema()
-        return httpx.Response(200, json={'id': 'test', 'usage': {'cost': 0.0001, 'prompt_tokens': 20, 'completion_tokens': 20},
+        return httpx.Response(200, json={'id': 'test', 'usage': {'cost_rub': 0.00833782, 'prompt_tokens': 20, 'completion_tokens': 20},
              'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(document, ensure_ascii=False)}}]})
-    client = LLMClient(tmp_path / 'ledger.sqlite', {'OPENROUTER_API_KEY': 'fake'}, transport=httpx.MockTransport(respond))
+    client = LLMClient(tmp_path / 'ledger.sqlite', {'POLZA_API_KEY': 'fake'}, transport=httpx.MockTransport(respond))
     outputs = [extract_document(client, 'Поставщик АО Тест; автомобиль', run_id=str(i)) for i in range(5)]
     assert len(requests) == 5
     assert Decimal(client.status()['spent_usd']) == Decimal('0.0005')
@@ -268,12 +268,17 @@ def test_reviews_endpoint_includes_product_name_and_category(tmp_path, monkeypat
     with sessionmaker(db)() as session:
         sup = ingest.add(session, Supplier, name='ООО «Тест»', identity='2222222222')
         cat = ingest.category(session, 'Кофеварки')
-        doc = ingest.add(session, Document, filename='k.pdf', path='/k.pdf', file_hash='k', supplier_id=sup.id, status='review', text='Кофеварка X')
-        prod = ingest.add(session, Product, category_id=cat.id, name='Кофеварка Kitfort KT-722', attrs={}, schema_version=1)
+        ingest.define(session, cat, 'power_w', 'Мощность', 'number', 'Вт')
+        doc = ingest.add(session, Document, filename='k.pdf', path='/k.pdf', file_hash='k', supplier_id=sup.id, status='partial',
+                         text='[Страница 1]\nКофеварка X\n\n[Страница 2]\nКофеварка Y')
+        prod = ingest.add(session, Product, category_id=cat.id, name='Кофеварка Kitfort KT-722', attrs={'power_w': 850}, schema_version=1)
         offer = ingest.add(session, Offer, document_id=doc.id, product_id=prod.id, line=1, price=None,
                            currency=None, evidence='Кофеварка X', page=1, status='review',
                            raw={'review_fields': ['currency']})
         ingest.add(session, Review, document_id=doc.id, offer_id=offer.id, reason='Неизвестная валюта')
+        confirmed = ingest.add(session, Product, category_id=cat.id, name='Кофеварка Y', attrs={})
+        ingest.add(session, Offer, document_id=doc.id, product_id=confirmed.id, line=2, price=3500,
+                   currency='RUB', evidence='Кофеварка Y', page=2, status='valid')
         session.commit()
     with TestClient(main.app) as client:
         client.post('/api/login', json={'username': 'admin', 'password': 'TemporaryTestPassword'})
@@ -281,6 +286,12 @@ def test_reviews_endpoint_includes_product_name_and_category(tmp_path, monkeypat
         assert row['name'] == 'Кофеварка Kitfort KT-722'
         assert row['category'] == 'Кофеварки'
         assert row['review_fields'] == ['currency']
+        assert row['scanned_text'] == '[Страница 1]\nКофеварка X\n\n[Страница 2]\nКофеварка Y'
+        combined = row['recognized_text']
+        assert combined.index('Кофеварка X') < combined.index('Товар: Кофеварка Kitfort KT-722') < combined.index('[Страница 2]')
+        assert 'Мощность, Вт: 850' in combined and 'Валюта: требуется сверка' in combined
+        assert 'Цена за единицу: 3500 RUB' in combined
+
 
 
 def test_model_number_with_three_decimals_and_dollar_glyph_does_not_force_usd():
@@ -395,7 +406,7 @@ def test_ocr_artifact_detection_and_vision_repair(tmp_path, monkeypatch):
         assert any(part.get('type') == 'image_url' for part in payload['messages'][1]['content'])
         return httpx.Response(200, json={
             'id': 'vision-1',
-            'usage': {'cost': 0.00008, 'prompt_tokens': 320, 'completion_tokens': 25},
+            'usage': {'cost_rub': 0.006670256, 'prompt_tokens': 320, 'completion_tokens': 25},
             'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps({
                 'corrected_name': 'Кофемашина DeLonghi Magnifica S ECAM 22.110',
                 'corrected_model': 'ECAM 22.110',
@@ -405,7 +416,7 @@ def test_ocr_artifact_detection_and_vision_repair(tmp_path, monkeypatch):
             }, ensure_ascii=False)}}],
         })
 
-    client = LLMClient(tmp_path / 'ledger.sqlite', {'OPENROUTER_API_KEY': 'fake'}, transport=httpx.MockTransport(respond))
+    client = LLMClient(tmp_path / 'ledger.sqlite', {'POLZA_API_KEY': 'fake'}, transport=httpx.MockTransport(respond))
     monkeypatch.setattr(ingest, '_vision_client', lambda: client)
 
     class FakeReader:
@@ -463,3 +474,125 @@ def test_source_excerpt_expands_price_only_quote_to_include_item_block():
     assert 'объём 1.7 n' in expanded
     assert '4 150.00 руб.' in expanded
     assert has_alnum_model('Микроволновая печь Bosch FFLO2Z0MSO', 'FFLO2Z0MSO')
+
+def test_phone_measurements_are_separated_before_validation():
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+    from backend.app import ingest
+    from backend.app.db import Base, Document, Product, Review, Supplier, make_engine
+
+    engine = make_engine('sqlite:///:memory:')
+    Base.metadata.create_all(engine)
+    original = {
+        'Экран': '6.78" AMOLED',
+        'Оперативная память': '12 ГБ RAM',
+        'Встроенная память': '256 ГБ ROM',
+    }
+    with Session(engine) as session:
+        category = ingest.category(session, 'Смартфоны', 'active')
+        ingest.define(session, category, 'ekran', 'Экран', 'number', 'дюйм')
+        ingest.define(session, category, 'tip_ekrana', 'Тип экрана', 'string')
+        ingest.define(session, category, 'ram_gb', 'Оперативная память', 'integer', 'ГБ')
+        ingest.define(session, category, 'storage_gb', 'Встроенная память', 'integer', 'ГБ')
+        supplier = ingest.add(session, Supplier, name='АО Тест', identity='тест')
+        doc = ingest.add(session, Document, filename='phone.pdf', path='/phone.pdf', file_hash='phone',
+                         supplier_id=supplier.id, details={'ocr': False})
+        item = {'name': 'Realme GT 6', 'category': 'Смартфоны', 'price': '45990', 'currency': 'RUB',
+                'evidence': 'Realme GT 6 экран 6.78" AMOLED 12 ГБ RAM 256 ГБ ROM',
+                'attributes': original.copy(), 'llm_extraction': {'attributes': [
+                    {'name': 'Экран', 'value': '6.78" AMOLED', 'unit': None},
+                    {'name': 'Оперативная память', 'value': '12', 'unit': 'ГБ RAM'},
+                    {'name': 'Встроенная память', 'value': '256', 'unit': 'ГБ ROM'},
+                ]}}
+        ingest.record_item(session, doc, 1, item)
+        assert session.scalar(select(Product)).attrs == {
+            'ekran': 6.78, 'tip_ekrana': 'AMOLED', 'ram_gb': 12, 'storage_gb': 256,
+        }
+        assert session.scalar(select(Review)) is None
+        assert item['llm_extraction']['attributes'][0]['value'] == original['Экран']
+
+
+def test_phone_normalization_preserves_conflicting_or_ambiguous_values():
+    from backend.app.normalization import normalize_phone_attributes
+
+    original = {'Экран': '6.78" AMOLED', 'Тип экрана': 'IPS',
+                'Оперативная память': '12 ГБ ROM', 'Встроенная память': '256 ГБ ROM + карта памяти'}
+    assert normalize_phone_attributes(original, 'Экран', 'Тип экрана') == original
+
+
+def test_declared_category_recovers_from_any_active_registry_label():
+    from sqlalchemy.orm import Session
+    from backend.app.ingest import category, recover_declared_category
+    from backend.app.db import Base, make_engine
+
+    engine = make_engine('sqlite:///:memory:')
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        category(session, 'Тепловизоры', 'active')
+        category(session, 'Кабели', 'active')
+        heading = 'Коммерческое предложение на поставку тепловизоров.'
+        items = [{'category': None}, {'category': 'Тепловизоры'}]
+        assert recover_declared_category(session, heading, items) is not None
+        assert [item['category'] for item in items] == ['Тепловизоры', 'Тепловизоры']
+        mixed = [{'category': None}, {'category': 'Кабели'}]
+        assert recover_declared_category(session, heading, mixed) is None
+        assert recover_declared_category(session, heading + '\nКатегория: Кабели', mixed[:1]) is None
+        assert recover_declared_category(session, 'Категория: Неизвестная группа', mixed[:1]) is None
+        assert mixed[0]['category'] is None
+
+
+def test_text_measurement_conversion_checks_every_value_and_dimension():
+    from sqlalchemy.orm import Session
+    from backend.app import ingest
+    from backend.app.db import Base, Product, make_engine
+    from backend.app.normalization import infer, typed
+    from scripts.normalize_measurements import normalize_measurements
+
+    engine = make_engine('sqlite:///:memory:')
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        category = ingest.category(session, 'Тестовые товары', 'active')
+        ingest.define(session, category, 'charge', 'Ёмкость', 'string')
+        ingest.define(session, category, 'power', 'Мощность', 'string')
+        mixed = ingest.define(session, category, 'mixed', 'Смешанное поле', 'string')
+        first = ingest.add(session, Product, category_id=category.id, name='Один',
+                           attrs={'charge': '5 500 мА·ч', 'power': '1,8 кВт', 'mixed': '12 ГБ'})
+        second = ingest.add(session, Product, category_id=category.id, name='Два',
+                            attrs={'charge': '5400 mAh', 'power': '800 Вт', 'mixed': 'по запросу'})
+        plan, skipped = normalize_measurements(session)
+        assert plan == [('Ёмкость', 'мАч', 2), ('Мощность', 'Вт', 2)]
+        assert skipped == ['Смешанное поле'] and first.attrs['charge'] == '5 500 мА·ч'
+        normalize_measurements(session, apply=True)
+        assert first.attrs == {'charge': 5500, 'power': 1800, 'mixed': '12 ГБ'}
+        assert second.attrs == {'charge': 5400, 'power': 800, 'mixed': 'по запросу'}
+        assert mixed.dtype == 'string'
+        assert normalize_measurements(session)[0] == []
+    assert infer('5500 мА·ч') == ('number', 'мАч')
+    assert typed('24 мес.', 'number', 'мес') == 24
+    assert typed('1,5 кВт', 'number', 'Вт') == 1500
+
+def test_explicit_pack_size_preserves_unit_price_and_disables_bad_price_suggestions():
+    from sqlalchemy.orm import Session
+    from sqlalchemy import select
+    from backend.app import ingest
+    from backend.app.db import Base, Document, Offer, Review, Supplier, make_engine
+    from backend.app.normalization import convert_pack_quantity, suggested_unit_price
+
+    source = 'Стоимость: 92 900.00 руб./ед. (без НДС) количество 1 упак. (уп. = 4 шт) итого 371 600.00 руб.'
+    assert convert_pack_quantity(source, '2', 'упак.', '92900', '371600') is None
+    assert convert_pack_quantity(source, '1', 'упак.', '92900', '371500') is None
+    assert convert_pack_quantity(source.replace(' (уп. = 4 шт)', ''), '1', 'упак.', '92900', '371600') is None
+    assert suggested_unit_price('187000', '6', 'ед.') is None
+    engine = make_engine('sqlite:///:memory:')
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        supplier = ingest.add(session, Supplier, name='АО Тест', identity='тест')
+        doc = ingest.add(session, Document, filename='pack.pdf', path='/pack.pdf', file_hash='pack',
+                         supplier_id=supplier.id, text=source)
+        ingest.record_item(session, doc, 1, dict(category='Тест', name='Упаковка', currency='RUB', unit='упак.',
+                           price='92900', quantity='1', line_total='371600', evidence=source, attributes={}))
+        offer = session.scalar(select(Offer))
+        assert offer.status == 'valid' and offer.unit == 'шт' and offer.price == Decimal('92900')
+        assert offer.raw['quantity'] == '4' and offer.raw['package_quantity'] == '1'
+        assert offer.raw['units_per_package'] == '4' and offer.evidence == source
+        assert session.scalar(select(Review)) is None

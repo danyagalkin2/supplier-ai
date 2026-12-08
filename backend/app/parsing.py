@@ -9,9 +9,6 @@ import tempfile
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from docling.datamodel.base_models import InputFormat
-from docling.datamodel.pipeline_options import OcrMode, PdfPipelineOptions, RapidOcrOptions
-from docling.document_converter import DocumentConverter, PdfFormatOption
 from docling_core.types.doc import ContentLayer
 from docling_core.types.doc.page import TextCellUnit
 from docling_parse.pdf_parser import DoclingPdfParser
@@ -79,7 +76,11 @@ def atomic_write(path, content):
 
 
 @lru_cache(maxsize=4)
-def _converter(use_ocr: bool, scale: float = 2.0) -> DocumentConverter:
+def _converter(use_ocr: bool, scale: float = 2.0):
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import OcrMode, PdfPipelineOptions, RapidOcrOptions
+    from docling.document_converter import DocumentConverter, PdfFormatOption
+
     if use_ocr:
         opts = PdfPipelineOptions(
             do_ocr=True,
@@ -183,12 +184,15 @@ def _split_inline_items(text: str) -> str:
     return "\n".join(out)
 
 
-def _extract_text_docling_parse(path: Path) -> str:
+def _extract_text_docling_parse(path: Path, *, require_text_layer: bool = False) -> str:
     parser = DoclingPdfParser()
     pdf = parser.load(str(path))
     pages = []
+    chars = 0
     try:
         for _, page in pdf.iterate_pages():
+            if require_text_layer and chars < 15:
+                chars += sum(bool(cell.text.strip()) for cell in page.iterate_cells(unit_type=TextCellUnit.CHAR))
             cells = [c for c in page.iterate_cells(unit_type=TextCellUnit.LINE) if c.text.strip()]
             cells.sort(key=lambda c: (-round(c.rect.r_y0, 1), c.rect.r_x0))
             lines = []
@@ -208,7 +212,7 @@ def _extract_text_docling_parse(path: Path) -> str:
                 cur_row.sort(key=lambda x: x.rect.r_x0)
                 lines.append(" ".join(x.text.strip() for x in cur_row))
             pages.append("\n".join(lines))
-        return "\f".join(pages)
+        return "\f".join(pages) if not require_text_layer or chars >= 15 else ""
     finally:
         if hasattr(pdf, "unload"):
             pdf.unload()

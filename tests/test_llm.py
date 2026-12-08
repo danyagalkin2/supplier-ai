@@ -13,18 +13,16 @@ from backend.app.llm import BudgetStop, LLMClient, LLMError, MODEL
 def ok(request):
     body = json.loads(request.content)
     assert body["model"] == MODEL
-    assert body["provider"]["allow_fallbacks"] is False
-    assert body["provider"]["max_price"]["request"] == 0
-    assert body["provider"]["require_parameters"]
+    assert "provider" not in body
+    assert request.url.host == "polza.ai"
     assert body["response_format"]["json_schema"]["strict"]
-    assert len(body["provider"]["only"]) == 1
-    return httpx.Response(200, json={"id": "gen-test", "usage": {"cost": 0.0005, "prompt_tokens": 80,
+    return httpx.Response(200, json={"id": "gen-test", "usage": {"cost_rub": 0.0416891, "prompt_tokens": 80,
                                      "completion_tokens": 20}, "choices": [{"finish_reason": "stop",
                                      "message": {"content": '{"items":[]}'}}]})
 
 
 def create(tmp_path, handler=ok, **settings):
-    return LLMClient(tmp_path / "budget.sqlite", {"OPENROUTER_API_KEY": "fake", **settings},
+    return LLMClient(tmp_path / "budget.sqlite", {"POLZA_API_KEY": "fake", **settings},
                      transport=httpx.MockTransport(handler))
 
 
@@ -35,7 +33,7 @@ def offline(request):
 def test_cache_spend_and_versions(tmp_path):
     client = create(tmp_path)
     assert client.extract("hash1", "text") == {"items": []}
-    restored = create(tmp_path, offline, OPENROUTER_API_KEY="")
+    restored = create(tmp_path, offline, POLZA_API_KEY="")
     assert restored.extract("hash1", "text") == {"items": []}
     assert restored.last_usage["prompt_tokens"] == 80
     client.extract("hash1", "text", schema_version="2")
@@ -46,7 +44,10 @@ def test_cache_spend_and_versions(tmp_path):
 
 
 def test_retry_budget(tmp_path, monkeypatch):
-    monkeypatch.setattr("backend.app.llm.time.sleep", lambda _: None)
+    async def no_sleep(_):
+        pass
+
+    monkeypatch.setattr("backend.app.llm.asyncio.sleep", no_sleep)
     client = create(tmp_path, lambda _: httpx.Response(429), LLM_MAX_RETRIES="1000")
     with pytest.raises(LLMError, match="429"):
         client.extract("test", "text")
@@ -60,12 +61,12 @@ def test_before_send_cap_and_flags(tmp_path):
     with pytest.raises(LLMError):
         create(tmp_path, offline, LLM_BUDGET_USD="2")
     for settings in ({"LLM_EXTRACTION_MODEL": "expensive"},
-                     {"OPENROUTER_API_KEY": ""}, {"OPENROUTER_BASE_URL": "https://test.invalid"}):
+                     {"POLZA_API_KEY": ""}, {"POLZA_BASE_URL": "https://test.invalid"}):
         client = create(tmp_path, offline, **settings)
         with pytest.raises(LLMError):
             client.extract("doc", "text")
         assert client.status()["requests"] == 0
-    client = create(tmp_path, offline, LLM_BUDGET_USD="0.10")
+    client = create(tmp_path, offline, LLM_BUDGET_USD="0.05")
     with pytest.raises(BudgetStop, match="Лимит близок"):
         client.extract("doc", "text")
     assert client.status()["requests"] == 0
@@ -153,10 +154,37 @@ def test_application_retries_timeout_and_keeps_reservation(tmp_path, monkeypatch
         if not outcomes.pop(0):
             raise httpx.ReadTimeout("timeout", request=request)
         return ok(request)
-    monkeypatch.setattr("backend.app.llm.time.sleep", lambda _: None)
+    async def no_sleep(_):
+        pass
+
+    monkeypatch.setattr("backend.app.llm.asyncio.sleep", no_sleep)
     client = create(tmp_path, handle)
     from backend.app.llm import EXTRACTION
     assert client.structured("extraction","doc","text","1","full-document-v1:application-v1","extract",EXTRACTION) == {"items":[]}
     assert not outcomes
     assert Decimal(client.status()["reserved_usd"]) > 0
     assert Decimal(client.status()["spent_usd"]) == Decimal("0.0005")
+
+
+def test_full_quotation_retries_truncated_json_with_larger_output(tmp_path):
+    limits = []
+
+    def respond(request):
+        payload = json.loads(request.content)
+        limits.append(payload['max_tokens'])
+        response = ok(request).json()
+        if len(limits) == 1:
+            response['usage']['completion_tokens'] = 4056
+            response['choices'][0]['finish_reason'] = 'length'
+            response['choices'][0]['message']['content'] = '{"items":['
+        return httpx.Response(200, json=response)
+
+    from backend.app.llm import EXTRACTION
+    client = create(tmp_path, respond)
+    args = ('extraction', 'source', 'КП с длинным ответом', 'v1',
+            'full-document-v1:application-v1', 'prompt', EXTRACTION)
+    assert client.structured(*args) == {'items': []}
+    assert limits == [4096, 8192]
+    assert client.structured(*args) == {'items': []}
+    assert limits == [4096, 8192]
+    assert Decimal(client.status()['spent_usd']) == Decimal('0.001')
