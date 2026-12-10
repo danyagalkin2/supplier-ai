@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from backend.app.catalog import search
 from backend.app.db import Base, Category, Document, Offer, Product, Supplier, make_engine
 from backend.app.ingest import define
-from evaluation.benchmark import EVALUATION, score
+from evaluation.benchmark import EVALUATION, ranked_reference, score
 
 
 def test_excel_phone_queries_return_the_reference_positions():
@@ -72,6 +72,8 @@ def test_excel_phone_queries_return_the_reference_positions():
         for query in fixture["queries"]:
             found = search(session, query["query"])
             assert not found["warnings"], (query["id"], found["warnings"])
-            assert score(query["expected"], found["results"])["points"] == 5, query["id"]
+            expected = ranked_reference(query["expected"])
+            result = score(expected, found["results"])
+            assert result["points"] == 5, (query["id"], result["positions"])
 
     engine.dispose()
