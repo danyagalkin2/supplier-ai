@@ -1,0 +1,23 @@
+{
+  "name": "Учебный каталог PARS",
+  "as_of": "2026-12-09",
+  "catalog": [
+    {"id": "A", "filename": "PARS-A.pdf", "line": 1, "name": "Чайник QA-A", "price_rub": "1000.00", "attributes": {"power_w": 2500, "kettle_l": 1.8}},
+    {"id": "B", "filename": "PARS-B.pdf", "line": 1, "name": "Чайник QA-B", "price_rub": "1100.00", "attributes": {"power_w": 2400, "kettle_l": 1.7}},
+    {"id": "C", "filename": "PARS-C.pdf", "line": 1, "name": "Чайник QA-C", "price_rub": "1200.00", "attributes": {"power_w": 2200, "kettle_l": 1.7}},
+    {"id": "D", "filename": "PARS-D.pdf", "line": 1, "name": "Чайник QA-D", "price_rub": "1300.00", "attributes": {"power_w": 2100, "kettle_l": 1.8}},
+    {"id": "E", "filename": "PARS-E.pdf", "line": 1, "name": "Чайник QA-E", "price_rub": "1400.00", "attributes": {"power_w": 2000, "kettle_l": 2.0}},
+    {"id": "F", "filename": "PARS-F.pdf", "line": 1, "name": "Чайник QA-F", "price_rub": "1500.00", "attributes": {"power_w": 2000, "kettle_l": 1.9}},
+    {"id": "X", "filename": "PARS-X.pdf", "line": 1, "name": "Чайник QA-X", "price_rub": "900.00", "attributes": {"power_w": 1000, "kettle_l": 1.0}}
+  ],
+  "queries": [
+    {"id": "PARS-01", "query": "Чайники мощностью от 2000 Вт, объемом от 1,7 л", "eligible": ["A", "B", "C", "D", "E", "F"]},
+    {"id": "PARS-02", "query": "Чайники мощностью от 2400 Вт", "eligible": ["A", "B"]},
+    {"id": "PARS-03", "query": "Чайники мощностью от 4000 Вт", "eligible": []},
+    {"id": "PARS-04", "query": "Чайники мощностью от 2000 Вт, топ-5 самых дорогих", "eligible": ["A", "B", "C", "D", "E", "F"], "descending": true}
+  ],
+  "counterexample": {
+    "eligible": ["A", "B", "C", "D", "E"],
+    "results": [{"id": "B"}, {"id": "A"}, {"id": "C", "price_rub": "1199.00"}, {"id": "X"}]
+  }
+}

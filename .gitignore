@@ -10,4 +10,6 @@ frontend/dist/
 data/
 input_data/
 demo/heldout_documents/*.pdf
+/architecture_review/
 .DS_Store
+output/
